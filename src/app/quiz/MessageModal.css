@@ -1,0 +1,275 @@
+/* ========================================
+   MESSAGE MODAL (alerts, notices, confirms, tab-switch warning)
+   ======================================== */
+
+/* Page scroll is locked while a modal is open. html and body both carry
+   the class: the site sets overflow-x on both, so either can scroll. */
+html.quiz-modal-open,
+body.quiz-modal-open {
+  overflow: hidden !important;
+}
+
+.msg-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 10050;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+    max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  background: rgba(15, 18, 30, 0.62);
+  animation: msgModalFade 0.18s ease-out;
+  font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
+}
+
+.msg-modal {
+  --msg-accent: #2563eb;
+  --msg-accent-bg: #eff6ff;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 460px);
+  max-height: 85vh;
+  max-height: 85dvh;
+  background: #fff;
+  color: #1f2330;
+  border-radius: 16px;
+  /* accent bar along the top edge */
+  box-shadow:
+    inset 0 5px 0 var(--msg-accent),
+    0 24px 60px rgba(0, 0, 0, 0.3);
+  overflow: hidden;
+  animation: msgModalIn 0.2s ease-out;
+  text-align: left;
+}
+
+.msg-modal-info {
+  --msg-accent: #2563eb;
+  --msg-accent-bg: #eff6ff;
+}
+
+.msg-modal-success {
+  --msg-accent: #15803d;
+  --msg-accent-bg: #f0fdf4;
+}
+
+.msg-modal-warning {
+  --msg-accent: #b45309;
+  --msg-accent-bg: #fffbeb;
+}
+
+.msg-modal-error {
+  --msg-accent: #b91c1c;
+  --msg-accent-bg: #fef2f2;
+}
+
+/* Header: icon, title, x - never scrolls away */
+.msg-modal-header {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 20px 12px 6px 20px;
+}
+
+.msg-modal-icon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  width: 32px;
+  height: 32px;
+  color: var(--msg-accent);
+}
+
+.msg-modal-icon svg {
+  width: 100%;
+  height: 100%;
+}
+
+.msg-modal-title {
+  flex: 1 1 auto;
+  font-family: inherit;
+  min-width: 0;
+  margin: 4px 0 0;
+  font-size: 1.15rem;
+  line-height: 1.35;
+  font-weight: 700;
+  color: #1f2330;
+  overflow-wrap: anywhere;
+}
+
+.msg-modal-x {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  margin: -6px 0 0;
+  padding: 10px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: #4b5263;
+  cursor: pointer;
+}
+
+.msg-modal-x svg {
+  width: 22px;
+  height: 22px;
+}
+
+.msg-modal-x:hover {
+  background: #f1f3f7;
+  color: #1f2330;
+}
+
+/* Only the message scrolls */
+.msg-modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 6px 20px 8px 64px;
+  font-size: 1rem;
+  line-height: 1.55;
+  color: #374151;
+  overflow-wrap: anywhere;
+}
+
+.msg-modal-body p {
+  margin: 0 0 10px;
+  font-family: inherit; /* the site theme sets a font on every p */
+  font-size: inherit;
+  line-height: inherit;
+  color: inherit;
+}
+
+.msg-modal-body p:last-child {
+  margin-bottom: 0;
+}
+
+.msg-modal-body strong {
+  color: #1f2330;
+}
+
+/* Buttons - always visible below the scrolling body */
+.msg-modal-actions {
+  flex: 0 0 auto;
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 14px 20px 18px;
+  border-top: 1px solid #eef0f4;
+  background: #fff;
+}
+
+.msg-modal-btn {
+  min-height: 44px;
+  min-width: 112px;
+  padding: 10px 22px;
+  border-radius: 10px;
+  font-family: inherit;
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  transition:
+    background-color 0.15s,
+    border-color 0.15s;
+}
+
+.msg-modal-btn-primary {
+  border: 2px solid var(--msg-accent);
+  background: var(--msg-accent);
+  color: #fff;
+}
+
+.msg-modal-btn-primary:hover:not(:disabled) {
+  filter: brightness(0.92);
+}
+
+.msg-modal-btn-primary:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.msg-modal-btn-secondary {
+  border: 2px solid #d1d5db;
+  background: #fff;
+  color: #1f2330;
+}
+
+.msg-modal-btn-secondary:hover {
+  background: #f3f4f6;
+}
+
+.msg-modal-btn:focus-visible {
+  outline: 3px solid #1d4ed8;
+  outline-offset: 2px;
+}
+
+.msg-modal-x:focus-visible {
+  outline: 3px solid #1d4ed8;
+  outline-offset: -3px;
+}
+
+@keyframes msgModalFade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes msgModalIn {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Phones: full-width buttons, tighter padding */
+@media (max-width: 480px) {
+  .msg-modal-header {
+    padding: 16px 8px 4px 16px;
+    gap: 10px;
+  }
+
+  .msg-modal-icon {
+    width: 28px;
+    height: 28px;
+  }
+
+  .msg-modal-title {
+    font-size: 1.05rem;
+    margin-top: 3px;
+  }
+
+  .msg-modal-body {
+    padding: 6px 16px 8px;
+  }
+
+  .msg-modal-actions {
+    padding: 12px 16px 16px;
+  }
+
+  .msg-modal-btn {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 10px 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .msg-modal-backdrop,
+  .msg-modal {
+    animation: none;
+  }
+}

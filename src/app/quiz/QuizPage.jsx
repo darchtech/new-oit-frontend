@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useRef } from "react";
 import { useParams } from "react-router-dom";
 import "./QuizPage.css";
 import { fetchWithRetry } from "./quizApi";
+import MessageModal from "./MessageModal";
 
 const API_BASE_URL = process.env.REACT_APP_API_BASE_URL;
 
@@ -40,6 +41,10 @@ const clearStoredRegistration = (key) => {
 
 const LIMIT_REACHED_MESSAGE =
   "You have reached the maximum number of attempts for this quiz.";
+
+// Body class while an exam is running: hides the site header / footer so
+// the exam gets the whole screen (see QuizPage.css, "FOCUS MODE")
+const FOCUS_MODE_CLASS = "quiz-focus-mode";
 
 // Leave fullscreen (if active) - never throws
 const exitFullscreenSafely = () => {
@@ -106,9 +111,17 @@ const QuizPage = () => {
   const [attemptNumber, setAttemptNumber] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
-  // Brief, non-blocking info message (e.g. after a 409 resync)
+  // Inline, non-dismissible status line (only the "retrying" indicator)
   const [notice, setNotice] = useState(null);
-  const noticeTimeoutRef = useRef(null);
+  // Info / success message shown in a modal until closed
+  // ({ message, variant, title }, e.g. welcome back or a 409 resync)
+  const [infoMessage, setInfoMessage] = useState(null);
+  // "Submit quiz?" confirmation modal
+  const [confirmSubmitOpen, setConfirmSubmitOpen] = useState(false);
+  // The time-up modal was closed (an inline status line remains)
+  const [timeUpModalDismissed, setTimeUpModalDismissed] = useState(false);
+  // Scrolling area of the question screen (reset for every new question)
+  const quizBodyRef = useRef(null);
 
   // Timer state - the server's remaining time is turned into an absolute end time
   const [timeRemaining, setTimeRemaining] = useState(0);
@@ -166,31 +179,19 @@ const QuizPage = () => {
     }));
   };
 
-  // Show a short-lived info message
-  const showNotice = useCallback((message) => {
-    setNotice(message);
-    if (noticeTimeoutRef.current) clearTimeout(noticeTimeoutRef.current);
-    noticeTimeoutRef.current = setTimeout(() => setNotice(null), 4000);
+  // Show an info message in a modal (stays until the candidate closes it)
+  const showNotice = useCallback((message, variant = "info", title = "") => {
+    setInfoMessage({ message, variant, title });
   }, []);
 
   // "Retrying" notice stays up until the request settles
   const showRetryNotice = useCallback(() => {
-    if (noticeTimeoutRef.current) {
-      clearTimeout(noticeTimeoutRef.current);
-      noticeTimeoutRef.current = null;
-    }
     setNotice(RETRY_NOTICE);
   }, []);
 
-  // Remove the retry notice, but keep any other notice (e.g. a 409 resync)
+  // Remove the retry notice, but keep any other notice
   const clearRetryNotice = useCallback(() => {
     setNotice((prev) => (prev === RETRY_NOTICE ? null : prev));
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      if (noticeTimeoutRef.current) clearTimeout(noticeTimeoutRef.current);
-    };
   }, []);
 
   // Sync the local countdown with the server's remaining time (seconds)
@@ -392,6 +393,8 @@ const QuizPage = () => {
           nextAttempt
             ? `Welcome back! This is attempt #${nextAttempt}.`
             : "Welcome back!",
+          "success",
+          "Welcome back",
         );
       }
     } catch (err) {
@@ -417,10 +420,6 @@ const QuizPage = () => {
   const startNewAttemptHandler = () => {
     exitFullscreenSafely();
     clearStoredRegistration(storageKey);
-    if (noticeTimeoutRef.current) {
-      clearTimeout(noticeTimeoutRef.current);
-      noticeTimeoutRef.current = null;
-    }
 
     // Refs
     startAsNewAttemptRef.current = false;
@@ -445,6 +444,9 @@ const QuizPage = () => {
     setLoading(false);
     setError(null);
     setNotice(null);
+    setInfoMessage(null);
+    setConfirmSubmitOpen(false);
+    setTimeUpModalDismissed(false);
     setTimeRemaining(0);
     setTimeUp(false);
     setResult(null);
@@ -505,7 +507,13 @@ const QuizPage = () => {
       await submitQuizNow("timeout");
       return;
     }
-    if (!window.confirm("Are you sure you want to submit the quiz?")) return;
+    // Ask first (modal, see renderModal) - Confirm calls confirmSubmitHandler
+    setConfirmSubmitOpen(true);
+  };
+
+  // "Submit Quiz" in the confirmation modal
+  const confirmSubmitHandler = async () => {
+    setConfirmSubmitOpen(false);
     await submitQuizNow("manual");
   };
 
@@ -545,6 +553,8 @@ const QuizPage = () => {
         setSelectedAnswer(null);
         showNotice(
           "That question was already answered - showing your current question.",
+          "info",
+          "Question already answered",
         );
         window.scrollTo(0, 0);
         return;
@@ -794,21 +804,173 @@ const QuizPage = () => {
     };
   }, [quizStarted, quizSubmitted]);
 
+  // Focus mode: hide the site header / footer while the exam is running.
+  // Removed again on the result screen, "Start a new attempt" and unmount.
+  const examInProgress = quizStarted && !quizSubmitted;
+  useEffect(() => {
+    if (!examInProgress) return;
+    document.body.classList.add(FOCUS_MODE_CLASS);
+    return () => document.body.classList.remove(FOCUS_MODE_CLASS);
+  }, [examInProgress]);
+
+  // A new question starts at the top of the scrolling question area
+  useEffect(() => {
+    if (quizBodyRef.current) quizBodyRef.current.scrollTop = 0;
+  }, [currentQuestion]);
+
   // Handle option selection
   const handleOptionSelect = (option) => {
     if (loading || timeUp) return;
     setSelectedAnswer(option);
   };
 
+  // The one modal on screen (highest priority first). Modals never block
+  // anything: the timer, auto-submit and anti-cheat checks keep running.
+  const renderModal = () => {
+    // Anti-cheat warning (its timing / counting lives in the effect above)
+    if (showTabWarning) {
+      return (
+        <MessageModal
+          key="tab-warning"
+          variant="warning"
+          title="Warning: Tab Switching Detected!"
+          primaryLabel="I Understand"
+          onClose={() => setShowTabWarning(false)}
+        >
+          <p>
+            This is your <strong>first warning</strong>.
+          </p>
+          <p>
+            If you switch tabs again, your quiz will be{" "}
+            <strong>automatically submitted</strong>.
+          </p>
+          <p className="tab-warning-note">
+            Please stay on this page until you complete the quiz.
+          </p>
+        </MessageModal>
+      );
+    }
+
+    // Time's up replaces any other modal; the auto-submit runs regardless
+    if (timeUp && !quizSubmitted && !timeUpModalDismissed) {
+      return (
+        <MessageModal
+          key="time-up"
+          variant={error ? "error" : "warning"}
+          title="Time's up — submitting…"
+          onClose={() => {
+            setTimeUpModalDismissed(true);
+            setError(null);
+          }}
+        >
+          <p>Your answers are being submitted automatically.</p>
+          {error && (
+            <>
+              <p>{error}</p>
+              <p>
+                Press <strong>Submit Quiz</strong> to try again.
+              </p>
+            </>
+          )}
+        </MessageModal>
+      );
+    }
+
+    if (error) {
+      return (
+        <MessageModal
+          key="error"
+          variant="error"
+          title={
+            error === LIMIT_REACHED_MESSAGE
+              ? "No attempts left"
+              : "Something went wrong"
+          }
+          onClose={() => setError(null)}
+        >
+          <p>{error}</p>
+        </MessageModal>
+      );
+    }
+
+    if (confirmSubmitOpen && quizStarted && !quizSubmitted && !timeUp) {
+      const answered = Math.max(0, (Number(questionNumber) || 1) - 1);
+      const unanswered = Math.max(0, (Number(totalQuestions) || 0) - answered);
+      return (
+        <MessageModal
+          key="confirm-submit"
+          variant="warning"
+          title="Submit quiz?"
+          primaryLabel="Submit Quiz"
+          onPrimary={confirmSubmitHandler}
+          primaryDisabled={loading}
+          secondaryLabel="Cancel"
+          onClose={() => setConfirmSubmitOpen(false)}
+        >
+          <p>
+            You have answered{" "}
+            <strong>
+              {answered} of {totalQuestions}
+            </strong>{" "}
+            questions.
+          </p>
+          {unanswered > 0 && (
+            <p>
+              {unanswered} question{unanswered === 1 ? "" : "s"} will be counted
+              as unanswered.
+            </p>
+          )}
+          {selectedAnswer && (
+            <p>
+              The option you selected on this question is not saved yet — press{" "}
+              <strong>Cancel</strong>, then{" "}
+              <strong>
+                {questionNumber === totalQuestions ? "Finish Quiz" : "Next"}
+              </strong>{" "}
+              to save it.
+            </p>
+          )}
+          <p>Are you sure you want to submit the quiz?</p>
+        </MessageModal>
+      );
+    }
+
+    if (infoMessage) {
+      return (
+        <MessageModal
+          key="info"
+          variant={infoMessage.variant}
+          title={infoMessage.title || "Notice"}
+          onClose={() => setInfoMessage(null)}
+        >
+          <p>{infoMessage.message}</p>
+        </MessageModal>
+      );
+    }
+
+    return null;
+  };
+
+  const modal = renderModal();
+
+  // Small inline status line ("Connection is slow — retrying…")
+  const retryStatus = notice && (
+    <div className="quiz-notice quiz-retry-notice" role="status">
+      {notice}
+    </div>
+  );
+
   // Render resume loading state (refresh with a stored registration)
   if (isResuming) {
     return (
       <div className="quiz-container">
-        <div className="quiz-start-screen">
+        <div className="quiz-start-screen quiz-resume-screen" aria-busy="true">
+          <div className="quiz-spinner" aria-hidden="true" />
           <h1>Resuming your quiz...</h1>
           <p className="registration-subtitle">Please wait a moment</p>
-          {notice && <div className="quiz-notice">{notice}</div>}
+          {retryStatus}
         </div>
+        {modal}
       </div>
     );
   }
@@ -823,8 +985,7 @@ const QuizPage = () => {
             Fill in your details to start the quiz
           </p>
 
-          {error && <div className="error-message">{error}</div>}
-          {notice && <div className="quiz-notice">{notice}</div>}
+          {retryStatus}
 
           <form onSubmit={registerHandler} className="registration-form">
             <div className="form-row">
@@ -834,6 +995,7 @@ const QuizPage = () => {
                   type="text"
                   id="name"
                   name="name"
+                  autoComplete="name"
                   value={registrationData.name}
                   onChange={handleRegistrationChange}
                   placeholder="Enter your full name"
@@ -847,6 +1009,7 @@ const QuizPage = () => {
                   type="email"
                   id="email"
                   name="email"
+                  autoComplete="email"
                   value={registrationData.email}
                   onChange={handleRegistrationChange}
                   placeholder="Enter your email"
@@ -862,6 +1025,8 @@ const QuizPage = () => {
                   type="tel"
                   id="phone"
                   name="phone"
+                  autoComplete="tel-national"
+                  inputMode="numeric"
                   value={registrationData.phone}
                   onChange={handleRegistrationChange}
                   placeholder="Enter your phone number"
@@ -871,8 +1036,8 @@ const QuizPage = () => {
                   required
                 />
                 <small id="phone-hint" className="form-field-hint">
-                  Returning? Use the same email or mobile number as before to
-                  keep your attempt history.
+                  Returning? Use the same mobile number as before to keep your
+                  attempt history.
                 </small>
               </div>
 
@@ -909,6 +1074,7 @@ const QuizPage = () => {
                 type="text"
                 id="location"
                 name="location"
+                autoComplete="address-level2"
                 value={registrationData.location}
                 onChange={handleRegistrationChange}
                 placeholder="Enter your city/location"
@@ -939,6 +1105,7 @@ const QuizPage = () => {
             </button>
           </form>
         </div>
+        {modal}
       </div>
     );
   }
@@ -968,9 +1135,9 @@ const QuizPage = () => {
               <li>Quiz will auto-submit after 10 minutes</li>
             </ul>
           </div>
-          {error && <div className="error-message">{error}</div>}
-          {notice && <div className="quiz-notice">{notice}</div>}
+          {retryStatus}
           <button
+            type="button"
             className="start-btn"
             onClick={startQuizHandler}
             disabled={loading}
@@ -978,6 +1145,7 @@ const QuizPage = () => {
             {loading ? "Starting..." : "Start Quiz"}
           </button>
         </div>
+        {modal}
       </div>
     );
   }
@@ -1042,39 +1210,15 @@ const QuizPage = () => {
             Start a new attempt
           </button>
         </div>
+        {modal}
       </div>
     );
   }
 
   // Render quiz question
+  const optionGroupName = `quiz-option-${currentQuestion?._id || questionNumber}`;
   return (
-    <div className="quiz-container">
-      {/* Tab Warning Popup */}
-      {showTabWarning && (
-        <div className="tab-warning-overlay">
-          <div className="tab-warning-box">
-            <div className="tab-warning-icon">⚠️</div>
-            <h2>Warning: Tab Switching Detected!</h2>
-            <p>
-              This is your <strong>first warning</strong>.
-            </p>
-            <p>
-              If you switch tabs again, your quiz will be{" "}
-              <strong>automatically submitted</strong>.
-            </p>
-            <p className="tab-warning-note">
-              Please stay on this page until you complete the quiz.
-            </p>
-            <button
-              className="warning-ok-btn"
-              onClick={() => setShowTabWarning(false)}
-            >
-              I Understand
-            </button>
-          </div>
-        </div>
-      )}
-
+    <div className="quiz-container quiz-exam-screen">
       {/* Dynamic Watermark Overlay - Generic security watermark */}
       {quizStarted && !quizSubmitted && (
         <div className="quiz-watermark-overlay">
@@ -1094,17 +1238,30 @@ const QuizPage = () => {
             }`}
           >
             {attemptNumber > 1 && (
-              <span className="attempt-label">Attempt {attemptNumber} · </span>
+              <span className="attempt-label">
+                Attempt {attemptNumber}
+                <span className="attempt-sep"> · </span>
+              </span>
             )}
-            Question {questionNumber} of {totalQuestions}
+            <span className="question-label">
+              Question {questionNumber} of {totalQuestions}
+            </span>
           </span>
         </div>
         <div
           className={`timer ${timeUp || timeRemaining < 60 ? "timer-warning" : ""}`}
+          role="timer"
+          aria-label="Time remaining"
         >
-          ⏱️ {formatTime(timeUp ? 0 : timeRemaining)}
+          <span className="timer-icon" aria-hidden="true">
+            ⏱️
+          </span>
+          <span className="timer-value">
+            {formatTime(timeUp ? 0 : timeRemaining)}
+          </span>
         </div>
         <button
+          type="button"
           className="submit-quiz-btn"
           onClick={submitQuizHandler}
           disabled={loading}
@@ -1113,59 +1270,72 @@ const QuizPage = () => {
         </button>
       </div>
 
-      <div className="quiz-body">
-        {timeUp && (
-          <div className="quiz-notice quiz-timeup-notice">
-            Time's up — submitting…
-          </div>
-        )}
-        {error && <div className="error-message">{error}</div>}
-        {notice && <div className="quiz-notice">{notice}</div>}
+      <div className="quiz-body" ref={quizBodyRef}>
+        <div className="quiz-body-inner">
+          {timeUp && timeUpModalDismissed && (
+            <div className="quiz-notice quiz-timeup-notice" role="status">
+              Time's up — submitting…
+            </div>
+          )}
+          {retryStatus}
 
-        <div className="question-card">
-          <h2 className="question-text">{currentQuestion?.statement}</h2>
+          <div className="question-card">
+            <h2 className="question-text" id="quiz-question-text">
+              {currentQuestion?.statement}
+            </h2>
 
-          <div className="options-list">
-            {currentQuestion?.options.map((option, index) => {
-              // Get the option value for comparison (handle both string and object options)
-              const optionValue =
-                typeof option === "object"
-                  ? option.option || option.text || option._id
-                  : option;
-              const isSelected =
-                selectedAnswer === optionValue ||
-                (typeof selectedAnswer === "object" &&
-                  selectedAnswer !== null &&
-                  (selectedAnswer.option ||
-                    selectedAnswer.text ||
-                    selectedAnswer._id) === optionValue);
+            <div
+              className="options-list"
+              role="radiogroup"
+              aria-labelledby="quiz-question-text"
+            >
+              {currentQuestion?.options.map((option, index) => {
+                // Get the option value for comparison (handle both string and object options)
+                const optionValue =
+                  typeof option === "object"
+                    ? option.option || option.text || option._id
+                    : option;
+                const isSelected =
+                  selectedAnswer === optionValue ||
+                  (typeof selectedAnswer === "object" &&
+                    selectedAnswer !== null &&
+                    (selectedAnswer.option ||
+                      selectedAnswer.text ||
+                      selectedAnswer._id) === optionValue);
 
-              return (
-                <div
-                  key={index}
-                  className={`option-item ${isSelected ? "selected" : ""}${
-                    timeUp ? " option-disabled" : ""
-                  }`}
-                  onClick={() => handleOptionSelect(optionValue)}
-                  aria-disabled={timeUp || undefined}
-                >
-                  <span className="option-marker">
-                    {isSelected ? "🔘" : "⚪"}
-                  </span>
-                  <span className="option-text">
-                    {typeof option === "object"
-                      ? option.text || option.option
-                      : option}
-                  </span>
-                </div>
-              );
-            })}
+                return (
+                  <label
+                    key={index}
+                    className={`option-item ${isSelected ? "selected" : ""}${
+                      timeUp ? " option-disabled" : ""
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      className="option-input"
+                      name={optionGroupName}
+                      value={index}
+                      checked={!!isSelected}
+                      onChange={() => handleOptionSelect(optionValue)}
+                      disabled={timeUp}
+                    />
+                    <span className="option-marker" aria-hidden="true" />
+                    <span className="option-text">
+                      {typeof option === "object"
+                        ? option.text || option.option
+                        : option}
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
           </div>
         </div>
       </div>
 
       <div className="quiz-footer">
         <button
+          type="button"
           className="next-btn"
           onClick={submitAnswerHandler}
           disabled={!selectedAnswer || loading || timeUp}
@@ -1177,6 +1347,7 @@ const QuizPage = () => {
               : "Next Question →"}
         </button>
       </div>
+      {modal}
     </div>
   );
 };
