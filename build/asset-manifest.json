@@ -1,14 +1,14 @@
 {
   "files": {
-    "main.css": "/static/css/main.c30cbbec.css",
-    "main.js": "/static/js/main.ab4e6365.js",
+    "main.css": "/static/css/main.686092f2.css",
+    "main.js": "/static/js/main.0f890d48.js",
     "static/media/Placement-backgroud.png": "/static/media/Placement-backgroud.dd4f684ee3c6ab8ad16e.png",
     "index.html": "/index.html",
-    "main.c30cbbec.css.map": "/static/css/main.c30cbbec.css.map",
-    "main.ab4e6365.js.map": "/static/js/main.ab4e6365.js.map"
+    "main.686092f2.css.map": "/static/css/main.686092f2.css.map",
+    "main.0f890d48.js.map": "/static/js/main.0f890d48.js.map"
   },
   "entrypoints": [
-    "static/css/main.c30cbbec.css",
-    "static/js/main.ab4e6365.js"
+    "static/css/main.686092f2.css",
+    "static/js/main.0f890d48.js"
   ]
 }

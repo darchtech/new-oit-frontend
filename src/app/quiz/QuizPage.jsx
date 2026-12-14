@@ -38,6 +38,22 @@ const clearStoredRegistration = (key) => {
   }
 };
 
+const LIMIT_REACHED_MESSAGE =
+  "You have reached the maximum number of attempts for this quiz.";
+
+// Leave fullscreen (if active) - never throws
+const exitFullscreenSafely = () => {
+  try {
+    if (document.fullscreenElement && document.exitFullscreen) {
+      document.exitFullscreen().catch(() => {});
+    } else if (document.webkitFullscreenElement && document.webkitExitFullscreen) {
+      document.webkitExitFullscreen();
+    }
+  } catch {
+    // ignore
+  }
+};
+
 // Parse a JSON body without throwing on empty / non-JSON responses
 const readJson = async (response) => {
   try {
@@ -69,6 +85,10 @@ const QuizPage = () => {
     () => !!readStoredRegistration(storageKey),
   );
   const resumeCheckedRef = useRef(null);
+  // True while a start requested after register ("new" / "returning") hasn't
+  // succeeded yet, so the Start Quiz retry button also asks for a new attempt.
+  // Never set by the on-mount resume: a refresh must not begin a new attempt.
+  const startAsNewAttemptRef = useRef(false);
 
   // Tab switching detection
   const tabSwitchCountRef = useRef(0);
@@ -82,6 +102,8 @@ const QuizPage = () => {
   const [selectedAnswer, setSelectedAnswer] = useState(null);
   const [quizStarted, setQuizStarted] = useState(false);
   const [quizSubmitted, setQuizSubmitted] = useState(false);
+  // 1, 2, 3... from the server's QUESTION / RESULT payloads
+  const [attemptNumber, setAttemptNumber] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   // Brief, non-blocking info message (e.g. after a 409 resync)
@@ -180,34 +202,47 @@ const QuizPage = () => {
     setTimeRemaining(safeSecs);
   }, []);
 
+  // Keep the attempt number from any payload that carries one
+  const applyAttemptNumber = useCallback((data) => {
+    const n = Number(data && data.attemptNumber);
+    if (Number.isFinite(n) && n > 0) setAttemptNumber(n);
+  }, []);
+
   // Apply a QUESTION payload (from start or a 409 resync)
   const applyQuestion = useCallback(
     (data) => {
       if (data.quiz_id) setActiveQuizId(data.quiz_id);
+      applyAttemptNumber(data);
       setCurrentQuestion(data.question);
       setQuestionNumber(data.questionNumber);
       setTotalQuestions(data.totalQuestions);
       syncTimer(data.timeRemaining);
     },
-    [syncTimer],
+    [syncTimer, applyAttemptNumber],
   );
 
   // Apply a RESULT payload (finished === true) so the result screen renders
-  const showResult = useCallback((data) => {
-    setResult(data);
-    setQuizSubmitted(true);
-    setQuizStarted(true);
-    setShowTabWarning(false);
-  }, []);
+  const showResult = useCallback(
+    (data) => {
+      applyAttemptNumber(data);
+      setResult(data);
+      setQuizSubmitted(true);
+      setQuizStarted(true);
+      setShowTabWarning(false);
+    },
+    [applyAttemptNumber],
+  );
 
   // Start (or resume) the attempt for a registration.
-  // The server returns the same attempt with its remaining time, or the RESULT if finished.
+  // A running attempt is always resumed. For a finished one the server starts
+  // a new attempt when newAttempt is true, otherwise it returns the latest RESULT.
+  // Resolves with the payload on success, null otherwise.
   const startQuiz = useCallback(
-    async (regId) => {
+    async (regId, { newAttempt = false } = {}) => {
       if (!regId) {
         setError("Registration not found. Please register again.");
         setIsRegistered(false);
-        return;
+        return null;
       }
       setLoading(true);
       setError(null);
@@ -217,31 +252,30 @@ const QuizPage = () => {
           {
             method: "POST",
             headers: JSON_HEADERS,
-            body: JSON.stringify({ registrationId: regId }),
+            body: JSON.stringify(
+              newAttempt
+                ? { registrationId: regId, newAttempt: true }
+                : { registrationId: regId },
+            ),
           },
           { onRetry: showRetryNotice },
         );
 
         const data = await readJson(response);
 
-        if (response.status === 404) {
-          // Stored registration no longer exists - back to the form
-          clearStoredRegistration(storageKey);
-          setRegistrationId(null);
-          setIsRegistered(false);
-          throw new Error(
-            data.message || "Registration not found. Please register again.",
-          );
-        }
-
-        if (response.status === 409) {
-          // Already completed and no result available to show
+        if (response.status === 404 || response.status === 409) {
+          // 404: stored registration no longer exists
+          // 409 (limit_reached): no attempts left
+          // Either way - back to the form with the server's message
+          startAsNewAttemptRef.current = false;
           clearStoredRegistration(storageKey);
           setRegistrationId(null);
           setIsRegistered(false);
           throw new Error(
             data.message ||
-              "You have already completed this quiz. You cannot retake it.",
+              (response.status === 404
+                ? "Registration not found. Please register again."
+                : LIMIT_REACHED_MESSAGE),
           );
         }
 
@@ -249,6 +283,7 @@ const QuizPage = () => {
           throw new Error(data.message || "Failed to start quiz");
         }
 
+        startAsNewAttemptRef.current = false;
         if (data.finished) {
           showResult(data);
         } else {
@@ -261,9 +296,11 @@ const QuizPage = () => {
           setQuizStarted(true);
         }
         window.scrollTo(0, 0); // Scroll to top when quiz starts
+        return data;
       } catch (err) {
         setError(err.message);
         console.error("Start quiz error:", err);
+        return null;
       } finally {
         clearRetryNotice();
         setLoading(false);
@@ -285,6 +322,7 @@ const QuizPage = () => {
     setIsResuming(true);
     setRegistrationId(storedId);
     setIsRegistered(true);
+    // Never newAttempt here: resumes a running attempt, or shows the latest result
     startQuiz(storedId).finally(() => setIsResuming(false));
   }, [storageKey, startQuiz]);
 
@@ -311,26 +349,51 @@ const QuizPage = () => {
 
       const data = await readJson(response);
 
-      if (!response.ok) {
-        // 409 {status:"completed"} or 400 validation error
+      if (response.status === 409) {
+        // limit_reached, identity_conflict or any other conflict - don't start
+        startAsNewAttemptRef.current = false;
+        clearStoredRegistration(storageKey);
+        setRegistrationId(null);
         throw new Error(
           data.message ||
-            (data.status === "completed"
-              ? "You have already completed this quiz. You cannot retake it."
+            (data.status === "limit_reached"
+              ? LIMIT_REACHED_MESSAGE
               : "Registration failed"),
         );
+      }
+
+      if (!response.ok) {
+        // 400 validation error
+        throw new Error(data.message || "Registration failed");
       }
 
       if (!data.registrationId) {
         throw new Error("Registration failed");
       }
 
-      // "new" (201) or "in_progress" (200 - resume the existing attempt)
+      // "in_progress" (200): an attempt is running - resume it.
+      // "new" (201) / "returning" (200): begin a new attempt. newAttempt is
+      // harmless if an attempt is running (the server resumes it), so it is
+      // the default for any other status too.
+      const newAttempt = data.status !== "in_progress";
       storeRegistration(storageKey, data.registrationId);
       setRegistrationId(data.registrationId);
       setIsRegistered(true);
+      startAsNewAttemptRef.current = newAttempt;
       // Auto-start (or resume) quiz after registration
-      await startQuiz(data.registrationId);
+      const started = await startQuiz(data.registrationId, { newAttempt });
+
+      if (data.status === "returning" && started && !started.finished) {
+        const previous = Number(data.attemptCount);
+        const nextAttempt =
+          Number(started.attemptNumber) ||
+          (Number.isFinite(previous) ? previous + 1 : null);
+        showNotice(
+          nextAttempt
+            ? `Welcome back! This is attempt #${nextAttempt}.`
+            : "Welcome back!",
+        );
+      }
     } catch (err) {
       setError(err.message);
     } finally {
@@ -340,8 +403,52 @@ const QuizPage = () => {
   };
 
   // Start Quiz button on the instructions screen
+  // (shown only when the automatic start failed - retries it the same way)
   const startQuizHandler = () => {
-    startQuiz(registrationId || readStoredRegistration(storageKey));
+    startQuiz(registrationId || readStoredRegistration(storageKey), {
+      newAttempt: startAsNewAttemptRef.current,
+    });
+  };
+
+  // "Start a new attempt" on the result screen: reset everything and go back
+  // to the (still filled-in) registration form. The new attempt itself begins
+  // only after the candidate confirms their details (register -> "returning"
+  // -> start with newAttempt).
+  const startNewAttemptHandler = () => {
+    exitFullscreenSafely();
+    clearStoredRegistration(storageKey);
+    if (noticeTimeoutRef.current) {
+      clearTimeout(noticeTimeoutRef.current);
+      noticeTimeoutRef.current = null;
+    }
+
+    // Refs
+    startAsNewAttemptRef.current = false;
+    tabSwitchCountRef.current = 0;
+    endTimeRef.current = null;
+    timeUpSubmitFiredRef.current = false;
+    isSubmittingRef.current = false;
+    isAnsweringRef.current = false;
+
+    // Quiz / result / timer state (registrationData is kept on purpose)
+    setRegistrationId(null);
+    setIsRegistered(false);
+    setShowTabWarning(false);
+    setActiveQuizId(null);
+    setCurrentQuestion(null);
+    setQuestionNumber(0);
+    setTotalQuestions(0);
+    setSelectedAnswer(null);
+    setQuizStarted(false);
+    setQuizSubmitted(false);
+    setAttemptNumber(null);
+    setLoading(false);
+    setError(null);
+    setNotice(null);
+    setTimeRemaining(0);
+    setTimeUp(false);
+    setResult(null);
+    window.scrollTo(0, 0);
   };
 
   // Submit quiz without asking (used by the timer, tab-switch and after confirmation)
@@ -760,8 +867,13 @@ const QuizPage = () => {
                   placeholder="Enter your phone number"
                   pattern="[0-9]{10}"
                   title="Please enter a valid 10-digit phone number"
+                  aria-describedby="phone-hint"
                   required
                 />
+                <small id="phone-hint" className="form-field-hint">
+                  Returning? Use the same email or mobile number as before to
+                  keep your attempt history.
+                </small>
               </div>
 
               <div className="form-group">
@@ -872,10 +984,14 @@ const QuizPage = () => {
 
   // Render result screen
   if (quizSubmitted && result) {
+    const resultAttempt = Number(result.attemptNumber) || attemptNumber;
     return (
       <div className="quiz-container">
         <div className="quiz-result-screen">
           <h1>Quiz Submitted!</h1>
+          {resultAttempt > 1 && (
+            <div className="result-attempt-label">Attempt {resultAttempt}</div>
+          )}
 
           <div className={`score-card ${getScoreStyle(result.scoreLevel)}`}>
             <div className="score-circle">
@@ -917,6 +1033,14 @@ const QuizPage = () => {
           <div className="submitted-at">
             Submitted at: {new Date(result.submittedAt).toLocaleString()}
           </div>
+
+          <button
+            type="button"
+            className="new-attempt-btn"
+            onClick={startNewAttemptHandler}
+          >
+            Start a new attempt
+          </button>
         </div>
       </div>
     );
@@ -964,7 +1088,14 @@ const QuizPage = () => {
 
       <div className="quiz-header">
         <div className="quiz-info">
-          <span className="question-counter">
+          <span
+            className={`question-counter${
+              attemptNumber > 1 ? " question-counter-with-attempt" : ""
+            }`}
+          >
+            {attemptNumber > 1 && (
+              <span className="attempt-label">Attempt {attemptNumber} · </span>
+            )}
             Question {questionNumber} of {totalQuestions}
           </span>
         </div>
