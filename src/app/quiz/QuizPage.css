@@ -372,6 +372,22 @@
   border: 1px solid #f5c6cb;
 }
 
+.quiz-notice {
+  background: #d1ecf1;
+  color: #0c5460;
+  padding: 12px 15px;
+  border-radius: 8px;
+  margin-bottom: 20px;
+  border: 1px solid #bee5eb;
+}
+
+.quiz-notice.quiz-timeup-notice {
+  background: #fff3cd;
+  color: #856404;
+  border-color: #ffeeba;
+  font-weight: 600;
+}
+
 .question-card {
   background: white;
   padding: 30px;
@@ -422,6 +438,22 @@
   background: #e7f1ff;
   border-color: #667eea;
   box-shadow: 0 3px 10px rgba(102, 126, 234, 0.2);
+}
+
+/* Time's up - options can no longer be changed */
+.option-item.option-disabled,
+.option-item.option-disabled:hover,
+.option-item.option-disabled:hover * {
+  cursor: not-allowed !important;
+}
+
+.option-item.option-disabled {
+  opacity: 0.6;
+}
+
+.option-item.option-disabled:hover:not(.selected) {
+  background: #f8f9fa;
+  border-color: #e9ecef;
 }
 
 .option-marker {

@@ -62,7 +62,6 @@ import SyllabusDownload from "../app/components/syllabus/SyllabusDownload";
 
 import Events from "../app/components/Events/Events";
 import QuizPage from "../app/quiz/QuizPage";
-import QuizAdmin from "../app/quiz/QuizAdmin";
 
 function AppRoutes() {
   return (
@@ -90,7 +89,6 @@ function AppRoutes() {
       <Route path="/events" element={<Events />} />
       <Route path="/exam" element={<QuizPage />} />
       <Route path="/exam/:quizId" element={<QuizPage />} />
-      <Route path="/admin/quiz" element={<QuizAdmin />} />
       <Route path="/branches/nashik" element={<NashikBranchPage />} />
       <Route path="/branches/kolhapur" element={<KolhapurBranchPage />} />
       <Route path="/placement" element={<Placement />} />

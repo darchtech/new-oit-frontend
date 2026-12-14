@@ -1,15 +1,60 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import { useParams } from "react-router-dom";
 import "./QuizPage.css";
+import { fetchWithRetry } from "./quizApi";
 
 const API_BASE_URL = process.env.REACT_APP_API_BASE_URL;
+
+const JSON_HEADERS = { "Content-Type": "application/json" };
+
+// Shown while a request is waiting to be retried (cleared when it settles)
+const RETRY_NOTICE = "Connection is slow — retrying…";
+// Time-up submissions are spread over this window so a whole class whose
+// timers end together doesn't hit the server in the same instant
+const TIME_UP_SUBMIT_JITTER_MS = 2000;
+
+// sessionStorage can throw (privacy modes, disabled storage) - never let it break the exam
+const readStoredRegistration = (key) => {
+  try {
+    return window.sessionStorage.getItem(key);
+  } catch {
+    return null;
+  }
+};
+
+const storeRegistration = (key, registrationId) => {
+  try {
+    window.sessionStorage.setItem(key, registrationId);
+  } catch {
+    // ignore - resume after refresh just won't be available
+  }
+};
+
+const clearStoredRegistration = (key) => {
+  try {
+    window.sessionStorage.removeItem(key);
+  } catch {
+    // ignore
+  }
+};
+
+// Parse a JSON body without throwing on empty / non-JSON responses
+const readJson = async (response) => {
+  try {
+    return await response.json();
+  } catch {
+    return {};
+  }
+};
 
 const QuizPage = () => {
   const { quizId: urlQuizId } = useParams(); // Get quiz ID from URL params
   const quizIdToUse = urlQuizId || "default-quiz"; // Fallback if no ID provided
+  const storageKey = `quiz_registration_${quizIdToUse}`;
 
   // Registration state
   const [isRegistered, setIsRegistered] = useState(false);
+  const [registrationId, setRegistrationId] = useState(null);
   const [registrationData, setRegistrationData] = useState({
     name: "",
     email: "",
@@ -19,35 +64,51 @@ const QuizPage = () => {
     location: "",
   });
   const [registrationLoading, setRegistrationLoading] = useState(false);
-  const [existingQuiz, setExistingQuiz] = useState(null); // For resume functionality
+  // True while a stored registration (from a refresh) is being resumed
+  const [isResuming, setIsResuming] = useState(
+    () => !!readStoredRegistration(storageKey),
+  );
+  const resumeCheckedRef = useRef(null);
 
   // Tab switching detection
-  const [tabSwitchCount, setTabSwitchCount] = useState(0);
+  const tabSwitchCountRef = useRef(0);
   const [showTabWarning, setShowTabWarning] = useState(false);
 
   // Quiz state
-  const [quiz, setQuiz] = useState(null);
   const [activeQuizId, setActiveQuizId] = useState(null); // Store active quiz ID from backend
   const [currentQuestion, setCurrentQuestion] = useState(null);
   const [questionNumber, setQuestionNumber] = useState(0);
   const [totalQuestions, setTotalQuestions] = useState(0);
   const [selectedAnswer, setSelectedAnswer] = useState(null);
-  const [isAnswered, setIsAnswered] = useState(false);
   const [quizStarted, setQuizStarted] = useState(false);
   const [quizSubmitted, setQuizSubmitted] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+  // Brief, non-blocking info message (e.g. after a 409 resync)
+  const [notice, setNotice] = useState(null);
+  const noticeTimeoutRef = useRef(null);
 
-  // Timer state
+  // Timer state - the server's remaining time is turned into an absolute end time
   const [timeRemaining, setTimeRemaining] = useState(0);
-  const [startTime, setStartTime] = useState(null);
+  const endTimeRef = useRef(null);
+  // Set when the countdown reaches 0; the auto-submit follows after a random delay
+  const [timeUp, setTimeUp] = useState(false);
+  // True once the delayed time-up submit has fired (never schedule a second one)
+  const timeUpSubmitFiredRef = useRef(false);
 
   // Result state
   const [result, setResult] = useState(null);
 
+  // Guards against submitting the quiz twice (timer + button at the same moment)
+  const isSubmittingRef = useRef(false);
+  // Guards against sending the same answer twice (double-click on Next)
+  const isAnsweringRef = useRef(false);
+
   // Format time as MM:SS
   const formatTime = (seconds) => {
-    if (!seconds || isNaN(seconds)) return "10:00"; // Default fallback
+    if (seconds === null || seconds === undefined || isNaN(seconds)) {
+      return "10:00"; // Default fallback (0 must show as 00:00)
+    }
     const mins = Math.floor(seconds / 60);
     const secs = seconds % 60;
     // Ensure both minutes and seconds are always 2 digits
@@ -83,27 +144,149 @@ const QuizPage = () => {
     }));
   };
 
-  // Check if email already registered
-  const checkExistingRegistration = async (email) => {
-    try {
-      const response = await fetch(
-        `${API_BASE_URL}/api/quiz-registration/registrations/${quizIdToUse}`,
-      );
-      const data = await response.json();
+  // Show a short-lived info message
+  const showNotice = useCallback((message) => {
+    setNotice(message);
+    if (noticeTimeoutRef.current) clearTimeout(noticeTimeoutRef.current);
+    noticeTimeoutRef.current = setTimeout(() => setNotice(null), 4000);
+  }, []);
 
-      if (response.ok) {
-        const existing = data.registrations.find((reg) => reg.email === email);
-        if (existing) {
-          setExistingQuiz(existing);
-          return existing;
-        }
-      }
-      return null;
-    } catch (error) {
-      console.error("Error checking existing registration:", error);
-      return null;
+  // "Retrying" notice stays up until the request settles
+  const showRetryNotice = useCallback(() => {
+    if (noticeTimeoutRef.current) {
+      clearTimeout(noticeTimeoutRef.current);
+      noticeTimeoutRef.current = null;
     }
-  };
+    setNotice(RETRY_NOTICE);
+  }, []);
+
+  // Remove the retry notice, but keep any other notice (e.g. a 409 resync)
+  const clearRetryNotice = useCallback(() => {
+    setNotice((prev) => (prev === RETRY_NOTICE ? null : prev));
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (noticeTimeoutRef.current) clearTimeout(noticeTimeoutRef.current);
+    };
+  }, []);
+
+  // Sync the local countdown with the server's remaining time (seconds)
+  const syncTimer = useCallback((seconds) => {
+    const secs = Number(seconds);
+    if (!Number.isFinite(secs)) return;
+    const safeSecs = Math.max(0, Math.round(secs));
+    endTimeRef.current = Date.now() + safeSecs * 1000;
+    setTimeRemaining(safeSecs);
+  }, []);
+
+  // Apply a QUESTION payload (from start or a 409 resync)
+  const applyQuestion = useCallback(
+    (data) => {
+      if (data.quiz_id) setActiveQuizId(data.quiz_id);
+      setCurrentQuestion(data.question);
+      setQuestionNumber(data.questionNumber);
+      setTotalQuestions(data.totalQuestions);
+      syncTimer(data.timeRemaining);
+    },
+    [syncTimer],
+  );
+
+  // Apply a RESULT payload (finished === true) so the result screen renders
+  const showResult = useCallback((data) => {
+    setResult(data);
+    setQuizSubmitted(true);
+    setQuizStarted(true);
+    setShowTabWarning(false);
+  }, []);
+
+  // Start (or resume) the attempt for a registration.
+  // The server returns the same attempt with its remaining time, or the RESULT if finished.
+  const startQuiz = useCallback(
+    async (regId) => {
+      if (!regId) {
+        setError("Registration not found. Please register again.");
+        setIsRegistered(false);
+        return;
+      }
+      setLoading(true);
+      setError(null);
+      try {
+        const response = await fetchWithRetry(
+          `${API_BASE_URL}/api/quiz/start`,
+          {
+            method: "POST",
+            headers: JSON_HEADERS,
+            body: JSON.stringify({ registrationId: regId }),
+          },
+          { onRetry: showRetryNotice },
+        );
+
+        const data = await readJson(response);
+
+        if (response.status === 404) {
+          // Stored registration no longer exists - back to the form
+          clearStoredRegistration(storageKey);
+          setRegistrationId(null);
+          setIsRegistered(false);
+          throw new Error(
+            data.message || "Registration not found. Please register again.",
+          );
+        }
+
+        if (response.status === 409) {
+          // Already completed and no result available to show
+          clearStoredRegistration(storageKey);
+          setRegistrationId(null);
+          setIsRegistered(false);
+          throw new Error(
+            data.message ||
+              "You have already completed this quiz. You cannot retake it.",
+          );
+        }
+
+        if (!response.ok) {
+          throw new Error(data.message || "Failed to start quiz");
+        }
+
+        if (data.finished) {
+          showResult(data);
+        } else {
+          applyQuestion(
+            Number.isFinite(Number(data.timeRemaining))
+              ? data
+              : { ...data, timeRemaining: data.durationSeconds || 600 },
+          );
+          setSelectedAnswer(null);
+          setQuizStarted(true);
+        }
+        window.scrollTo(0, 0); // Scroll to top when quiz starts
+      } catch (err) {
+        setError(err.message);
+        console.error("Start quiz error:", err);
+      } finally {
+        clearRetryNotice();
+        setLoading(false);
+      }
+    },
+    [storageKey, applyQuestion, showResult, showRetryNotice, clearRetryNotice],
+  );
+
+  // On mount: resume a registration stored in this browser tab (refresh / reopen)
+  useEffect(() => {
+    if (resumeCheckedRef.current === storageKey) return; // StrictMode double-invoke guard
+    resumeCheckedRef.current = storageKey;
+
+    const storedId = readStoredRegistration(storageKey);
+    if (!storedId) {
+      setIsResuming(false);
+      return;
+    }
+    setIsResuming(true);
+    setRegistrationId(storedId);
+    setIsRegistered(true);
+    startQuiz(storedId).finally(() => setIsResuming(false));
+  }, [storageKey, startQuiz]);
 
   // Register for quiz
   const registerHandler = async (e) => {
@@ -112,126 +295,177 @@ const QuizPage = () => {
     setError(null);
 
     try {
-      // Check if email already registered
-      const existing = await checkExistingRegistration(registrationData.email);
-
-      if (existing) {
-        if (existing.quizSubmitted) {
-          throw new Error(
-            "You have already completed this quiz. You cannot retake it.",
-          );
-        }
-        // Resume existing quiz
-        setIsRegistered(true);
-        setExistingQuiz(existing);
-        // Load the existing quiz session
-        resumeQuiz(existing);
-        return;
-      }
-
-      // New registration
-      const response = await fetch(
+      const response = await fetchWithRetry(
         `${API_BASE_URL}/api/quiz-registration/register`,
         {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
+          headers: JSON_HEADERS,
           body: JSON.stringify({
             quizId: quizIdToUse,
             ...registrationData,
           }),
         },
+        { onRetry: showRetryNotice },
       );
+      clearRetryNotice();
 
-      const data = await response.json();
+      const data = await readJson(response);
 
       if (!response.ok) {
-        throw new Error(data.message || "Registration failed");
+        // 409 {status:"completed"} or 400 validation error
+        throw new Error(
+          data.message ||
+            (data.status === "completed"
+              ? "You have already completed this quiz. You cannot retake it."
+              : "Registration failed"),
+        );
       }
 
+      if (!data.registrationId) {
+        throw new Error("Registration failed");
+      }
+
+      // "new" (201) or "in_progress" (200 - resume the existing attempt)
+      storeRegistration(storageKey, data.registrationId);
+      setRegistrationId(data.registrationId);
       setIsRegistered(true);
-      // Auto-start quiz after registration
-      startQuizHandler();
+      // Auto-start (or resume) quiz after registration
+      await startQuiz(data.registrationId);
     } catch (err) {
       setError(err.message);
     } finally {
+      clearRetryNotice();
       setRegistrationLoading(false);
     }
   };
 
-  // Start quiz
-  const startQuizHandler = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const response = await fetch(
-        `${API_BASE_URL}/api/quiz/start-quiz/${quizIdToUse}`,
-        {
-          headers: {
-            "Content-Type": "application/json",
-          },
-        },
-      );
+  // Start Quiz button on the instructions screen
+  const startQuizHandler = () => {
+    startQuiz(registrationId || readStoredRegistration(storageKey));
+  };
 
-      const data = await response.json();
-      console.log("Quiz start response:", data); // Debug log
-
-      if (!response.ok) {
-        throw new Error(data.message || "Failed to start quiz");
+  // Submit quiz without asking (used by the timer, tab-switch and after confirmation)
+  const submitQuizNow = useCallback(
+    async (reason = "manual") => {
+      if (!activeQuizId) {
+        setError("Quiz ID not found");
+        return;
       }
+      if (isSubmittingRef.current) return;
+      isSubmittingRef.current = true;
 
-      setQuiz(data);
-      setActiveQuizId(data.quiz_id); // Store quiz ID
-      setCurrentQuestion(data.question);
-      setQuestionNumber(data.questionNumber);
-      setTotalQuestions(data.totalQuestions);
-      setTimeRemaining(Number(data.timeRemaining) || 600); // Ensure it's a number with fallback
-      setStartTime(new Date(data.startTime));
-      setQuizStarted(true);
-      console.log("Time remaining set to:", data.timeRemaining); // Debug log
-      window.scrollTo(0, 0); // Scroll to top when quiz starts
-    } catch (err) {
-      setError(err.message);
-      console.error("Start quiz error:", err); // Debug log
-    } finally {
-      setLoading(false);
+      setLoading(true);
+      setError(null);
+      try {
+        const response = await fetchWithRetry(
+          `${API_BASE_URL}/api/quiz/submit-quiz/${activeQuizId}`,
+          {
+            method: "POST",
+            headers: JSON_HEADERS,
+          },
+          { onRetry: showRetryNotice },
+        );
+
+        const data = await readJson(response);
+
+        if (!response.ok) {
+          throw new Error(data.message || "Failed to submit quiz");
+        }
+
+        // The server sets isTimeExpired itself
+        showResult(data);
+      } catch (err) {
+        console.error(`Submit quiz (${reason}) error:`, err);
+        setError(err.message);
+        isSubmittingRef.current = false; // allow a retry with the Submit button
+      } finally {
+        clearRetryNotice();
+        setLoading(false);
+      }
+    },
+    [activeQuizId, showResult, showRetryNotice, clearRetryNotice],
+  );
+
+  // Manually submit quiz (Submit Quiz button)
+  const submitQuizHandler = async () => {
+    if (!activeQuizId) {
+      setError("Quiz ID not found");
+      return;
     }
-  }, [quizIdToUse]);
+    // Once time is up there is nothing to confirm - the button just retries
+    // a time-up submission that failed
+    if (timeUp) {
+      await submitQuizNow("timeout");
+      return;
+    }
+    if (!window.confirm("Are you sure you want to submit the quiz?")) return;
+    await submitQuizNow("manual");
+  };
 
-  // Resume existing quiz
-  const resumeQuiz = async (existingRegistration) => {
+  // Submit answer
+  const submitAnswerHandler = async () => {
+    if (!activeQuizId) {
+      setError("Quiz ID not found");
+      return;
+    }
+    if (!selectedAnswer || !currentQuestion || timeUp) return;
+    if (isAnsweringRef.current || isSubmittingRef.current) return;
+    isAnsweringRef.current = true;
+
     setLoading(true);
     setError(null);
     try {
-      // Fetch the quiz details from backend
-      const response = await fetch(
-        `${API_BASE_URL}/api/quiz/start-quiz/${quizIdToUse}`,
+      // A retry after a lost response is safe: the server answers it with
+      // 409 {current} (handled below) or the RESULT if it was the last question
+      const response = await fetchWithRetry(
+        `${API_BASE_URL}/api/quiz/submit-answer/${activeQuizId}`,
         {
-          headers: {
-            "Content-Type": "application/json",
-          },
+          method: "POST",
+          headers: JSON_HEADERS,
+          body: JSON.stringify({
+            question_id: currentQuestion._id,
+            selectedAnswer,
+          }),
         },
+        { onRetry: showRetryNotice },
       );
 
-      const data = await response.json();
+      const data = await readJson(response);
 
-      if (!response.ok) {
-        throw new Error(data.message || "Failed to resume quiz");
+      // Out of sync (e.g. double-click / answered elsewhere) - jump to the server's current question
+      if (response.status === 409 && data.current) {
+        applyQuestion(data.current);
+        setSelectedAnswer(null);
+        showNotice(
+          "That question was already answered - showing your current question.",
+        );
+        window.scrollTo(0, 0);
+        return;
       }
 
-      setQuiz(data);
-      setActiveQuizId(data.quiz_id);
-      setCurrentQuestion(data.question);
-      setQuestionNumber(data.questionNumber);
-      setTotalQuestions(data.totalQuestions);
-      setTimeRemaining(Number(data.timeRemaining) || 600);
-      setStartTime(new Date(data.startTime));
-      setQuizStarted(true);
-      window.scrollTo(0, 0); // Scroll to top when quiz resumes
+      if (!response.ok) {
+        throw new Error(data.message || "Failed to submit answer");
+      }
+
+      if (data.finished) {
+        // All questions answered or time expired (also while timeUp is set -
+        // the pending time-up submit is cancelled once quizSubmitted is true)
+        showResult(data);
+      } else {
+        // Move to next question
+        setCurrentQuestion(data.nextQuestion);
+        setQuestionNumber(data.questionNumber);
+        if (data.totalQuestions) setTotalQuestions(data.totalQuestions);
+        syncTimer(data.timeRemaining);
+        window.scrollTo(0, 0); // Scroll to top when moving to next question
+      }
+
+      setSelectedAnswer(null);
     } catch (err) {
       setError(err.message);
     } finally {
+      clearRetryNotice();
+      isAnsweringRef.current = false;
       setLoading(false);
     }
   };
@@ -240,111 +474,38 @@ const QuizPage = () => {
   useEffect(() => {
     if (!quizStarted || quizSubmitted) return;
 
-    const handleVisibilityChange = () => {
-      if (document.hidden) {
-        setTabSwitchCount((prev) => {
-          const newCount = prev + 1;
+    let blurTimeoutId = null;
+    let warningTimeoutId = null;
 
-          if (newCount === 1) {
-            // First time - show warning
-            setShowTabWarning(true);
-            setTimeout(() => setShowTabWarning(false), 5000);
-          } else if (newCount >= 2) {
-            // Second time - auto submit immediately
-            setShowTabWarning(false);
-            fetch(`${API_BASE_URL}/api/quiz/submit-quiz/${activeQuizId}`, {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-              },
-            })
-              .then((res) => res.json())
-              .then((data) => {
-                setResult(data);
-                setQuizSubmitted(true);
+    const registerViolation = () => {
+      tabSwitchCountRef.current += 1;
 
-                // Save score to registration
-                if (registrationData.email) {
-                  fetch(`${API_BASE_URL}/api/quiz-registration/update-score`, {
-                    method: "POST",
-                    headers: {
-                      "Content-Type": "application/json",
-                    },
-                    body: JSON.stringify({
-                      quizId: quizIdToUse,
-                      email: registrationData.email,
-                      score: data.score,
-                    }),
-                  }).catch((err) =>
-                    console.error("Failed to save score:", err),
-                  );
-                }
-              })
-              .catch((err) => {
-                console.error("Auto-submit error:", err);
-                setError("Quiz auto-submitted due to tab switching violation");
-                setQuizSubmitted(true);
-              });
-          }
-
-          return newCount;
-        });
+      if (tabSwitchCountRef.current === 1) {
+        // First time - show warning
+        setShowTabWarning(true);
+        if (warningTimeoutId) clearTimeout(warningTimeoutId);
+        warningTimeoutId = setTimeout(() => setShowTabWarning(false), 5000);
+      } else {
+        // Second time - auto submit immediately
+        setShowTabWarning(false);
+        submitQuizNow("tab-switch");
       }
     };
 
-    // Also detect window blur (screenshot tool or other app)
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        registerViolation();
+      }
+    };
+
+    // Also detect window blur (screenshot tool or other app).
+    // A blur that also hides the page is already counted by visibilitychange.
     const handleBlur = () => {
-      setTimeout(() => {
-        if (!document.hidden && quizStarted && !quizSubmitted) {
-          setTabSwitchCount((prev) => {
-            const newCount = prev + 1;
-
-            if (newCount === 1) {
-              // First time - show warning
-              setShowTabWarning(true);
-              setTimeout(() => setShowTabWarning(false), 5000);
-            } else if (newCount >= 2) {
-              // Second time - auto submit
-              setShowTabWarning(false);
-              fetch(`${API_BASE_URL}/api/quiz/submit-quiz/${activeQuizId}`, {
-                method: "POST",
-                headers: {
-                  "Content-Type": "application/json",
-                },
-              })
-                .then((res) => res.json())
-                .then((data) => {
-                  setResult(data);
-                  setQuizSubmitted(true);
-
-                  if (registrationData.email) {
-                    fetch(
-                      `${API_BASE_URL}/api/quiz-registration/update-score`,
-                      {
-                        method: "POST",
-                        headers: {
-                          "Content-Type": "application/json",
-                        },
-                        body: JSON.stringify({
-                          quizId: quizIdToUse,
-                          email: registrationData.email,
-                          score: data.score,
-                        }),
-                      },
-                    ).catch((err) =>
-                      console.error("Failed to save score:", err),
-                    );
-                  }
-                })
-                .catch((err) => {
-                  console.error("Auto-submit error:", err);
-                  setError("Quiz auto-submitted");
-                  setQuizSubmitted(true);
-                });
-            }
-
-            return newCount;
-          });
+      if (blurTimeoutId) clearTimeout(blurTimeoutId);
+      blurTimeoutId = setTimeout(() => {
+        blurTimeoutId = null;
+        if (!document.hidden) {
+          registerViolation();
         }
       }, 200);
     };
@@ -355,14 +516,10 @@ const QuizPage = () => {
     return () => {
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.removeEventListener("blur", handleBlur);
+      if (blurTimeoutId) clearTimeout(blurTimeoutId);
+      if (warningTimeoutId) clearTimeout(warningTimeoutId);
     };
-  }, [
-    quizStarted,
-    quizSubmitted,
-    activeQuizId,
-    registrationData.email,
-    quizIdToUse,
-  ]);
+  }, [quizStarted, quizSubmitted, submitQuizNow]);
 
   // Request fullscreen when quiz starts - makes it harder to switch apps
   useEffect(() => {
@@ -391,171 +548,50 @@ const QuizPage = () => {
     };
   }, [quizStarted, quizSubmitted]);
 
-  // Submit answer
-  const submitAnswerHandler = async () => {
-    if (!activeQuizId) {
-      setError("Quiz ID not found");
-      return;
-    }
-    if (!selectedAnswer || isAnswered) return;
-
-    setLoading(true);
-    setError(null);
-    try {
-      const response = await fetch(
-        `${API_BASE_URL}/api/quiz/submit-answer/${activeQuizId}`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            question_id: currentQuestion._id,
-            selectedAnswer,
-          }),
-        },
-      );
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.message || "Failed to submit answer");
-      }
-
-      // Check if quiz was submitted (all questions answered or time expired)
-      if (data.score !== undefined || data.isTimeExpired) {
-        setResult(data);
-        setQuizSubmitted(true);
-      } else {
-        // Move to next question
-        setCurrentQuestion(data.nextQuestion);
-        setQuestionNumber(data.questionNumber);
-        setTimeRemaining(data.timeRemaining);
-        window.scrollTo(0, 0); // Scroll to top when moving to next question
-      }
-
-      setSelectedAnswer(null);
-      setIsAnswered(false);
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // Manually submit quiz
-  const submitQuizHandler = async () => {
-    if (!activeQuizId) {
-      setError("Quiz ID not found");
-      return;
-    }
-    if (!window.confirm("Are you sure you want to submit the quiz?")) return;
-
-    setLoading(true);
-    setError(null);
-    try {
-      const response = await fetch(
-        `${API_BASE_URL}/api/quiz/submit-quiz/${activeQuizId}`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-        },
-      );
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.message || "Failed to submit quiz");
-      }
-
-      setResult(data);
-      setQuizSubmitted(true);
-
-      // Save score to registration
-      if (registrationData.email) {
-        try {
-          await fetch(`${API_BASE_URL}/api/quiz-registration/update-score`, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              quizId: quizIdToUse,
-              email: registrationData.email,
-              score: data.score,
-            }),
-          });
-        } catch (scoreErr) {
-          console.error("Failed to save score:", scoreErr);
-        }
-      }
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // Fetch time remaining periodically
-  const fetchTimeRemaining = useCallback(async () => {
-    if (!activeQuizId || quizSubmitted) return;
-
-    try {
-      const response = await fetch(
-        `${API_BASE_URL}/api/quiz/time-remaining/${activeQuizId}`,
-        {
-          headers: {
-            "Content-Type": "application/json",
-          },
-        },
-      );
-
-      const data = await response.json();
-
-      if (data.isTimeExpired && !quizSubmitted) {
-        // Time expired, fetch final results
-        const resultResponse = await fetch(
-          `${API_BASE_URL}/api/quiz/submit-quiz/${activeQuizId}`,
-          {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-            },
-          },
-        );
-        const resultData = await resultResponse.json();
-        setResult(resultData);
-        setQuizSubmitted(true);
-      } else {
-        setTimeRemaining(data.timeRemaining);
-      }
-    } catch (err) {
-      console.error("Error fetching time:", err);
-    }
-  }, [quiz, quizSubmitted]);
-
-  // Timer effect - countdown locally
+  // Timer effect - one interval, computed from the absolute end time (no drift,
+  // correct again as soon as a throttled background tab wakes up)
   useEffect(() => {
-    if (!quizStarted || quizSubmitted || !timeRemaining) return;
+    if (!quizStarted || quizSubmitted) return;
 
-    // Update timer every second
-    const timerInterval = setInterval(() => {
-      setTimeRemaining((prev) => {
-        if (prev <= 1) {
-          // Time's up - submit quiz
-          submitQuizHandler();
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
+    const tick = () => {
+      if (endTimeRef.current === null) return;
+      setTimeRemaining(
+        Math.max(0, Math.ceil((endTimeRef.current - Date.now()) / 1000)),
+      );
+    };
+
+    tick();
+    const timerInterval = setInterval(tick, 500);
 
     return () => {
       clearInterval(timerInterval);
     };
+  }, [quizStarted, quizSubmitted]);
+
+  // Time's up - lock the question (timer 00:00, options and Next disabled)
+  useEffect(() => {
+    if (quizStarted && !quizSubmitted && timeRemaining === 0) {
+      setTimeUp(true);
+    }
   }, [quizStarted, quizSubmitted, timeRemaining]);
+
+  // ...then auto-submit once, without a confirmation dialog, after a random
+  // 0-2s delay so simultaneous time-ups are spread out. Safe because the server
+  // decides expiry from the attempt's startTime and rejects late answers.
+  // The cleanup cancels a pending submit (unmount, StrictMode re-run, result
+  // already shown); timeUpSubmitFiredRef + isSubmittingRef make sure it fires
+  // at most once and never races the Submit button / tab-switch submit.
+  useEffect(() => {
+    if (!timeUp || quizSubmitted || timeUpSubmitFiredRef.current) return;
+
+    const delay = Math.floor(Math.random() * (TIME_UP_SUBMIT_JITTER_MS + 1));
+    const timeoutId = setTimeout(() => {
+      timeUpSubmitFiredRef.current = true;
+      submitQuizNow("timeout");
+    }, delay);
+
+    return () => clearTimeout(timeoutId);
+  }, [timeUp, quizSubmitted, submitQuizNow]);
 
   // Prevent text selection, right-click, keyboard shortcuts, and screenshots
   useEffect(() => {
@@ -653,9 +689,22 @@ const QuizPage = () => {
 
   // Handle option selection
   const handleOptionSelect = (option) => {
-    if (isAnswered) return;
+    if (loading || timeUp) return;
     setSelectedAnswer(option);
   };
+
+  // Render resume loading state (refresh with a stored registration)
+  if (isResuming) {
+    return (
+      <div className="quiz-container">
+        <div className="quiz-start-screen">
+          <h1>Resuming your quiz...</h1>
+          <p className="registration-subtitle">Please wait a moment</p>
+          {notice && <div className="quiz-notice">{notice}</div>}
+        </div>
+      </div>
+    );
+  }
 
   // Render registration form
   if (!isRegistered) {
@@ -668,6 +717,7 @@ const QuizPage = () => {
           </p>
 
           {error && <div className="error-message">{error}</div>}
+          {notice && <div className="quiz-notice">{notice}</div>}
 
           <form onSubmit={registerHandler} className="registration-form">
             <div className="form-row">
@@ -807,6 +857,7 @@ const QuizPage = () => {
             </ul>
           </div>
           {error && <div className="error-message">{error}</div>}
+          {notice && <div className="quiz-notice">{notice}</div>}
           <button
             className="start-btn"
             onClick={startQuizHandler}
@@ -917,8 +968,10 @@ const QuizPage = () => {
             Question {questionNumber} of {totalQuestions}
           </span>
         </div>
-        <div className={`timer ${timeRemaining < 60 ? "timer-warning" : ""}`}>
-          ⏱️ {formatTime(timeRemaining)}
+        <div
+          className={`timer ${timeUp || timeRemaining < 60 ? "timer-warning" : ""}`}
+        >
+          ⏱️ {formatTime(timeUp ? 0 : timeRemaining)}
         </div>
         <button
           className="submit-quiz-btn"
@@ -930,7 +983,13 @@ const QuizPage = () => {
       </div>
 
       <div className="quiz-body">
+        {timeUp && (
+          <div className="quiz-notice quiz-timeup-notice">
+            Time's up — submitting…
+          </div>
+        )}
         {error && <div className="error-message">{error}</div>}
+        {notice && <div className="quiz-notice">{notice}</div>}
 
         <div className="question-card">
           <h2 className="question-text">{currentQuestion?.statement}</h2>
@@ -953,8 +1012,11 @@ const QuizPage = () => {
               return (
                 <div
                   key={index}
-                  className={`option-item ${isSelected ? "selected" : ""}`}
+                  className={`option-item ${isSelected ? "selected" : ""}${
+                    timeUp ? " option-disabled" : ""
+                  }`}
                   onClick={() => handleOptionSelect(optionValue)}
+                  aria-disabled={timeUp || undefined}
                 >
                   <span className="option-marker">
                     {isSelected ? "🔘" : "⚪"}
@@ -975,7 +1037,7 @@ const QuizPage = () => {
         <button
           className="next-btn"
           onClick={submitAnswerHandler}
-          disabled={!selectedAnswer || loading || isAnswered}
+          disabled={!selectedAnswer || loading || timeUp}
         >
           {loading
             ? "Submitting..."
