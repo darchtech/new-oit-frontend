@@ -12,9 +12,10 @@ import { loadScript } from "../../../globals/constants";
 
 function Home2Page() {
 
+    // Re-run the template's jQuery init once after the page has rendered
     useEffect(() => {
         loadScript("js/custom.js")
-    })
+    }, [])
 
     return (
         <>

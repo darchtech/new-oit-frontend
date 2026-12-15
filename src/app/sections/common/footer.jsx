@@ -51,7 +51,7 @@ export default function Footer() {
       <div className="footer-container">
         {/* LOGO */}
        <div className="footer-col">
-  <img src="/logo5.png" alt="Logo" className="footer-logo" />
+  <img src="/logo5.webp" alt="Logo" className="footer-logo" loading="lazy" decoding="async" />
 
   <p className="footer-text">
     Building careers with practical learning & industry-ready skills.

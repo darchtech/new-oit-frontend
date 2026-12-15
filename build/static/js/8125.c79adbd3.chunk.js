@@ -1,0 +1,2 @@
+"use strict";(self.webpackChunkitodo=self.webpackChunkitodo||[]).push([[8125],{8125:function(e,t,n){n.r(t);n(2791);var u=n(184);t.default=function(){return(0,u.jsx)("div",{children:"software"})}}}]);
+//# sourceMappingURL=8125.c79adbd3.chunk.js.map

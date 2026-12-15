@@ -106,7 +106,7 @@ function Header2() {
             {/* LOGO */}
             <div className="logo-header d-flex justify-content-between align-items-center">
               <NavLink to="/index2">
-                <ItodoImage src="images/courses/logo.png" alt="Logo" />
+                <ItodoImage src="images/courses/logo-header.webp" alt="Logo" />
               </NavLink>
               {/* MOBILE TOGGLE */}
               {/* <button className="navbar-toggler" onClick={toggleNavClass}> */}

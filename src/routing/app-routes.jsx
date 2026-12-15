@@ -1,70 +1,72 @@
+import { lazy, Suspense } from "react";
 import { Routes, Route } from "react-router-dom";
 
-/* ===== TEMPLATE PAGES ===== */
-import AboutUsPage from "../app/components/company/about-us";
-import FAQPage from "../app/components/company/faq";
-import GalleryPage from "../app/components/company/gallery";
-import IconsPage from "../app/components/company/icons";
-import PricingPage from "../app/components/company/pricing";
-import TeamPage from "../app/components/company/team";
-import TestimonialsPage from "../app/components/company/testimonials";
-import WhyChooseUsPage from "../app/components/company/why-choose-us";
-
-import MissionVisionPage from "../app/components/IT solutions/mission-vision";
-import ServicesPage from "../app/components/IT solutions/services/services";
-import ServicesDetailPage from "../app/components/IT solutions/services/detail";
-
-import BlogGridPage from "../app/components/IT blogs/blog-grid";
-
-import ContactUsPage from "../app/components/contactus/contact-us";
-import Home1Page from "../app/components/home/index";
+// Home page: part of the main bundle so it renders as soon as the app loads
 import Home2Page from "../app/components/home/index2";
 
-/* ===== COURSES ===== */
-import FullStackDevelopmentPage from "../app/components/Courses/FullStackDevelopmentPage";
-import FrontendDevelopmentPage from "../app/components/Courses/FrontendDevelopmentPage";
+// NOTE: this file is entirely commented out (no default export), so the
+// /courses/mobile-application route is broken; kept as a static import so
+// its behaviour doesn't change here.
 import MoblieApplicationPage from "../app/components/Courses/MoblieApplicationPage";
-import BasicCoursesPage from "../app/components/Courses/BasicCoursesPage";
-import DSAPage from "../app/components/Courses/DSAPage";
-import RDBMSPage from "../app/components/Courses/RDBMSPage";
-import CoreJavaPage from "../app/components/Courses/CoreJavaPage";
-import JavaFullStackPage from "../app/components/Courses/JavaFullStackPage";
-import PHPFullStackPage from "../app/components/Courses/PHPFullStackPage";
-import PythonFullStackPage from "../app/components/Courses/PythonFullStackPage";
-import DotNetFullStackPage from "../app/components/Courses/DotNetFullStackPage";
-import MEANStackPage from "../app/components/Courses/MEANStackPage";
-import DataScienceAIPage from "../app/components/Courses/DataScienceAIPage";
-import DataAnalystPage from "../app/components/Courses/DataAnalyst";
-import DevopsPage from "../app/components/Courses/DevopsPage";
-import CyberSecurityPage from "../app/components/Courses/CyberSecurityPage";
-import SoftwareTestingPage from "../app/components/Courses/SoftwareTestingPage";
-import DigitalMarketingPage from "../app/components/Courses/DigitalMarketingPage";
-import UIUXDeveloperPage from "../app/components/Courses/UIUXDeveloperPage";
-import AndroidPage from "../app/components/Courses/AndroidPage";
-import AngularPage from "../app/components/Courses/AngularPage";
-import MERNStackPage from "../app/components/Courses/MERNStackPage";
-import ReactJSPage from "../app/components/Courses/ReactJSPage";
-import FlutterPage from "../app/components/Courses/FlutterPage";
-import CProgrammingPage from "../app/components/Courses/CProgrammingPage";
-import AdvanceJavaPage from "../app/components/Courses/AdvanceJavaPage";
-import SalesForceDevelopmentPage from "../app/components/Courses/SalesForceDevelopmentPage";
 
-import NashikBranchPage from "../app/components/Branches/NashikBranch";
-import KolhapurBranchPage from "../app/components/Branches/KolhapurBranch";
+/* Every page except the home page is loaded on demand (own JS/CSS chunk) */
+const AboutUsPage = lazy(() => import("../app/components/company/about-us"));
+const FAQPage = lazy(() => import("../app/components/company/faq"));
+const GalleryPage = lazy(() => import("../app/components/company/gallery"));
+const IconsPage = lazy(() => import("../app/components/company/icons"));
+const PricingPage = lazy(() => import("../app/components/company/pricing"));
+const TeamPage = lazy(() => import("../app/components/company/team"));
+const TestimonialsPage = lazy(() => import("../app/components/company/testimonials"));
+const WhyChooseUsPage = lazy(() => import("../app/components/company/why-choose-us"));
+const MissionVisionPage = lazy(() => import("../app/components/IT solutions/mission-vision"));
+const ServicesPage = lazy(() => import("../app/components/IT solutions/services/services"));
+const ServicesDetailPage = lazy(() => import("../app/components/IT solutions/services/detail"));
+const BlogGridPage = lazy(() => import("../app/components/IT blogs/blog-grid"));
+const ContactUsPage = lazy(() => import("../app/components/contactus/contact-us"));
+const Home1Page = lazy(() => import("../app/components/home/index"));
+const FullStackDevelopmentPage = lazy(() => import("../app/components/Courses/FullStackDevelopmentPage"));
+const FrontendDevelopmentPage = lazy(() => import("../app/components/Courses/FrontendDevelopmentPage"));
+const BasicCoursesPage = lazy(() => import("../app/components/Courses/BasicCoursesPage"));
+const DSAPage = lazy(() => import("../app/components/Courses/DSAPage"));
+const RDBMSPage = lazy(() => import("../app/components/Courses/RDBMSPage"));
+const CoreJavaPage = lazy(() => import("../app/components/Courses/CoreJavaPage"));
+const JavaFullStackPage = lazy(() => import("../app/components/Courses/JavaFullStackPage"));
+const PHPFullStackPage = lazy(() => import("../app/components/Courses/PHPFullStackPage"));
+const PythonFullStackPage = lazy(() => import("../app/components/Courses/PythonFullStackPage"));
+const DotNetFullStackPage = lazy(() => import("../app/components/Courses/DotNetFullStackPage"));
+const MEANStackPage = lazy(() => import("../app/components/Courses/MEANStackPage"));
+const DataScienceAIPage = lazy(() => import("../app/components/Courses/DataScienceAIPage"));
+const DataAnalystPage = lazy(() => import("../app/components/Courses/DataAnalyst"));
+const DevopsPage = lazy(() => import("../app/components/Courses/DevopsPage"));
+const CyberSecurityPage = lazy(() => import("../app/components/Courses/CyberSecurityPage"));
+const SoftwareTestingPage = lazy(() => import("../app/components/Courses/SoftwareTestingPage"));
+const DigitalMarketingPage = lazy(() => import("../app/components/Courses/DigitalMarketingPage"));
+const UIUXDeveloperPage = lazy(() => import("../app/components/Courses/UIUXDeveloperPage"));
+const AndroidPage = lazy(() => import("../app/components/Courses/AndroidPage"));
+const AngularPage = lazy(() => import("../app/components/Courses/AngularPage"));
+const MERNStackPage = lazy(() => import("../app/components/Courses/MERNStackPage"));
+const ReactJSPage = lazy(() => import("../app/components/Courses/ReactJSPage"));
+const FlutterPage = lazy(() => import("../app/components/Courses/FlutterPage"));
+const CProgrammingPage = lazy(() => import("../app/components/Courses/CProgrammingPage"));
+const AdvanceJavaPage = lazy(() => import("../app/components/Courses/AdvanceJavaPage"));
+const SalesForceDevelopmentPage = lazy(() => import("../app/components/Courses/SalesForceDevelopmentPage"));
+const NashikBranchPage = lazy(() => import("../app/components/Branches/NashikBranch"));
+const KolhapurBranchPage = lazy(() => import("../app/components/Branches/KolhapurBranch"));
+const Careers = lazy(() => import("../app/components/Careers/Careers"));
+const Placement = lazy(() => import("../app/components/Placement/Placement"));
+const SectionOurInfo1 = lazy(() => import("../app/sections/company/why-choose-us/section-our-info1"));
+const SectionWhyChooseUs1 = lazy(() => import("../app/sections/home/index/section-why-choose-us1"));
+const ContactFormPage = lazy(() => import("../app/components/contactForm/ContactFormPage"));
+const SyllabusDownload = lazy(() => import("../app/components/syllabus/SyllabusDownload"));
+const Events = lazy(() => import("../app/components/Events/Events"));
+const QuizPage = lazy(() => import("../app/quiz/QuizPage"));
 
-
-import Careers from "../app/components/Careers/Careers";
-import Placement from "../app/components/Placement/Placement";
-import SectionOurInfo1 from "../app/sections/company/why-choose-us/section-our-info1";
-import SectionWhyChooseUs1 from "../app/sections/home/index/section-why-choose-us1";
-import ContactFormPage from "../app/components/contactForm/ContactFormPage";
-import SyllabusDownload from "../app/components/syllabus/SyllabusDownload";
-
-import Events from "../app/components/Events/Events";
-import QuizPage from "../app/quiz/QuizPage";
+// Keeps the footer from jumping up while a page chunk loads
+const PageFallback = () => <div style={{ minHeight: "70vh" }} aria-busy="true" />;
 
 function AppRoutes() {
   return (
+    <Suspense fallback={<PageFallback />}>
     <Routes>
       <Route path="/" element={<Home2Page />} />
       <Route path="/index2" element={<Home2Page />} />
@@ -170,6 +172,7 @@ function AppRoutes() {
         element={<SalesForceDevelopmentPage />}
       />
     </Routes>
+    </Suspense>
   );
 }
 

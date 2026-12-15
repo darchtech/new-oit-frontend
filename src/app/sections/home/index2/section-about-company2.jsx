@@ -225,11 +225,11 @@ import "./place.css";
 
 function SectionAboutCompany2() {
   const companyLogos = [
-    "images/logos/image.png",        // Zensar
-    "images/logos/image copy.png",   // Symantec
-    "images/logos/image copy 2.png", // Cognizant
-    "images/logos/image copy 3.png", // Rancore
-    "images/logos/image copy 4.png", // A.S Foundation
+    "images/logos/image.webp",        // Zensar
+    "images/logos/image copy.webp",   // Symantec
+    "images/logos/image copy 2.webp", // Cognizant
+    "images/logos/image copy 3.webp", // Rancore
+    "images/logos/image copy 4.webp", // A.S Foundation
   ];
 
   const socialLinks = {
@@ -262,7 +262,7 @@ function SectionAboutCompany2() {
               <div className="sx-logo-grid">
                 {companyLogos.map((path, index) => (
                   <div className="sx-logo-item" key={index}>
-                    <img src={publicUrlFor(path)} alt="Company Logo" />
+                    <img src={publicUrlFor(path)} alt="Company Logo" loading="lazy" decoding="async" />
                   </div>
                 ))}
               </div>

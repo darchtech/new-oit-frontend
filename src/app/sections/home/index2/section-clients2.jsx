@@ -1,5 +1,6 @@
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useMemo } from "react";
 import "./Client.css";
+import { lazyEmbedHtml } from "../../../../globals/youtube";
 
 const API_BASE = process.env.REACT_APP_API_BASE_URL;
 const DOMAIN = process.env.REACT_APP_DOMAIN;
@@ -30,6 +31,11 @@ function SectionClients2() {
       .finally(() => setLoading(false));
   }, []);
 
+  const lazyVideoEmbeds = useMemo(
+    () => videoEmbeds.map((v) => ({ ...v, iframe: lazyEmbedHtml(v.iframe) })),
+    [videoEmbeds],
+  );
+
   /* ================= SCROLL HANDLER ================= */
   const scroll = (ref, dir) => {
     if (!ref.current) return;
@@ -58,7 +64,7 @@ function SectionClients2() {
           </button>
 
           <div className="video-slider-row" ref={videoScrollRef}>
-            {videoEmbeds.map((v) => (
+            {lazyVideoEmbeds.map((v) => (
               <div className="video-card-item" key={v._id}>
                 <div
                   className="video-iframe-wrapper"

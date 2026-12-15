@@ -1,0 +1,2 @@
+"use strict";(self.webpackChunkitodo=self.webpackChunkitodo||[]).push([[3974],{3974:function(t,n,o){o.d(n,{UgA:function(){return r}});var e=o(2119);function r(t){return(0,e.w_)({tag:"svg",attr:{viewBox:"0 0 24 24",fill:"none",stroke:"currentColor",strokeWidth:"2",strokeLinecap:"round",strokeLinejoin:"round"},child:[{tag:"polyline",attr:{points:"20 6 9 17 4 12"},child:[]}]})(t)}}}]);
+//# sourceMappingURL=3974.88729621.chunk.js.map

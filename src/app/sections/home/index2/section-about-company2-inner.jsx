@@ -1,5 +1,6 @@
 import React from 'react';
 import './copmay.css';
+import { youtubePreviewDoc } from '../../../../globals/youtube';
 
 function SectionAboutCompany2Inner() {
     return (
@@ -33,7 +34,10 @@ function SectionAboutCompany2Inner() {
                                 <iframe 
                                     style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', border: 'none' }}
                                     src="https://www.youtube.com/embed/-F_8VHpTWjg" 
+                                    srcDoc={youtubePreviewDoc('-F_8VHpTWjg', 'Orange ITech')}
                                     title="Orange ITech" 
+                                    loading="lazy"
+                                    allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
                                     allowFullScreen
                                 ></iframe>
                             </div>

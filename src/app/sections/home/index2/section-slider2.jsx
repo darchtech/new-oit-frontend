@@ -976,16 +976,12 @@
 
 
 import { NavLink } from "react-router-dom";
-import { register } from "swiper/element/bundle";
 import { useState, useEffect } from "react";
 import "./SectionSlider2.css";
 import Stats from "./Stats";
 import ContactForm from "../../../components/Contact-Form/ContactForm";
 
-register();
-
 const publicUrlFor = (path) => process.env.PUBLIC_URL + "/" + path;
-const homepage = publicUrlFor("assets/images/homep/homepage.jpg");
 
 const API = process.env.REACT_APP_API_BASE_URL;
 const DOMAIN = process.env.REACT_APP_DOMAIN;
@@ -1023,7 +1019,8 @@ function SectionSlider2() {
   useEffect(() => {
     const fetchBatches = async () => {
       try {
-        const res = await fetch(`${API}/api/batches`, {
+        // summary=1: without the batch images, which this table doesn't show
+        const res = await fetch(`${API}/api/batches?summary=1`, {
           headers: { "x-domain": DOMAIN },
         });
         const data = await res.json();
@@ -1059,67 +1056,67 @@ function SectionSlider2() {
   const courses = [
     {
       name: "Python FullStack",
-      image: publicUrlFor("assets/images/courses/python1.png"),
+      image: publicUrlFor("assets/images/courses/python1.webp"),
       desc:
         "Our Python Fullstack Course contains Fundamentals of Python, Frontend Technologies, and Django Framework.",
       path: "/courses/python-fullstack-development",
     },
     {
       name: "Java FullStack",
-      image: publicUrlFor("assets/images/courses/java.png"),
+      image: publicUrlFor("assets/images/courses/java.webp"),
       desc:
         "This Java Fullstack Course includes Core Java, JDBC, JSP/Servlet, Spring Framework.",
       path: "/courses/java-fullstack-development",
     },
     {
       name: "PHP FullStack",
-      image: publicUrlFor("assets/images/courses/php.png"),
+      image: publicUrlFor("assets/images/courses/php.webp"),
       desc:
         "Learn PHP Fullstack with MySQL, Laravel Framework, and frontend technologies.",
       path: "/courses/php-fullstack-development",
     },
     {
       name: "Flutter Development",
-      image: publicUrlFor("assets/images/courses/flutter.png"),
+      image: publicUrlFor("assets/images/courses/flutter.webp"),
       desc: "Build cross-platform mobile apps using Flutter and Dart.",
       path: "/courses/flutter-development",
     },
     {
       name: "Software Testing",
-      image: publicUrlFor("assets/images/courses/software.png"),
+      image: publicUrlFor("assets/images/courses/software.webp"),
       desc: "Learn manual and automation testing with Selenium.",
       path: "/courses/software-testing",
     },
     {
       name: "Data Science",
-      image: publicUrlFor("assets/images/courses/dataScience.png"),
+      image: publicUrlFor("assets/images/courses/dataScience.webp"),
       desc:
         "Gain hands-on experience in Python, Pandas, ML Algorithms, and Visualization.",
       path: "/courses/data-science-ai",
     },
     {
       name: "Digital Marketing",
-      image: publicUrlFor("assets/images/courses/digitalMarketing.png"),
+      image: publicUrlFor("assets/images/courses/digitalMarketing.webp"),
       desc: "SEO, SEM, Social Media Marketing, Analytics, Canva & Google Ads.",
       path: "/courses/digital-marketing-course",
     },
     {
       name: "Salesforce",
-      image: publicUrlFor("assets/images/courses/salesforce.png"),
+      image: publicUrlFor("assets/images/courses/salesforce.webp"),
       desc:
         "Learn CRM development and automation with Salesforce Admin and Apex programming.",
       path: "/courses/salesforce-testing",
     },
     {
       name: "Cyber Security",
-      image: publicUrlFor("assets/images/courses/cyber.png"),
+      image: publicUrlFor("assets/images/courses/cyber.webp"),
       desc:
         "Ethical hacking, network security, penetration testing with practicals.",
       path: "/courses/cybersecurity",
     },
     {
       name: ".NET FullStack",
-      image: publicUrlFor("assets/images/courses/dotnet.png"),
+      image: publicUrlFor("assets/images/courses/dotnet.webp"),
       desc: "C#, ASP.NET MVC, SQL Server, HTML, CSS & JS.",
       path: "/courses/dotnet-fullstack-development",
     },
@@ -1159,13 +1156,8 @@ function SectionSlider2() {
 
             {/* ===== HERO ===== */}
       <div className="sx-bnr-2-wrap-outer home-2-slider">
-        <swiper-container>
-          <swiper-slide
-            style={{
-              backgroundImage: `url(${homepage})`,
-              backgroundSize: "cover",
-            }}
-          >
+        <div className="home-hero-container">
+          <div className="home-hero-slide">
             <div className="hero-overlay" />
 
             <div className="hero-form-wrapper">
@@ -1214,8 +1206,8 @@ function SectionSlider2() {
                 <ContactForm />
               </div>
             </div>
-          </swiper-slide>
-        </swiper-container>
+          </div>
+        </div>
       </div>
 
       <Stats />
@@ -1369,7 +1361,12 @@ function SectionSlider2() {
           {courses.map((course, i) => (
             <div key={i} className="course-card course-card-hidden">
               <div className="course-image">
-                <img src={course.image} alt={course.name} />
+                <img
+                  src={course.image}
+                  alt={course.name}
+                  loading="lazy"
+                  decoding="async"
+                />
               </div>
 
               <h4>{course.name}</h4>
