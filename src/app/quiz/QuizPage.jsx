@@ -1,10 +1,90 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import { useParams } from "react-router-dom";
-import "./QuizPage.css";
+import "./ExamPage.css";
 import { fetchWithRetry } from "./quizApi";
 import MessageModal from "./MessageModal";
 
+// ---------- Site settings ----------
+// This page is shared by orangeitech.com and axelyne.com (same backend, same
+// admin panel). Only this block and the SITE THEME block in ExamPage.css
+// differ between the two copies; keep everything else identical.
 const API_BASE_URL = process.env.REACT_APP_API_BASE_URL;
+const EXAM_BRAND = "Orange ITech";
+// ---------- end of site settings ----------
+
+// Shown before the exam starts; the server decides the real values
+const DURATION_MINUTES = 10;
+const QUESTION_COUNT = 10;
+
+const EXAM_RULES = [
+  "The timer starts as soon as you register and cannot be paused. When it runs out, the exam is submitted automatically.",
+  "Questions appear one at a time. Once you move on, you cannot return to an earlier question.",
+  "Stay on this page. Leaving it for another tab or app gives a warning the first time and submits the exam the second time.",
+  "The exam opens in fullscreen. Copying, pasting and right-click are disabled.",
+  "Returning candidates: use the same mobile number to keep your attempt history.",
+];
+
+const LEVEL_LABELS = {
+  excellent: "Excellent",
+  good: "Good",
+  average: "Average",
+  below_average: "Below average",
+  poor: "Needs improvement",
+};
+
+// The server's score message starts with an emoji; show the words only
+const cleanMessage = (text) =>
+  String(text || "")
+    .replace(/^[^\p{L}\p{N}]+/u, "")
+    .trim();
+
+// Small inline icons (no icon library needed on either site)
+const ICON_PATHS = {
+  clock: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2" />
+    </>
+  ),
+  list: (
+    <>
+      <path d="M9 6h11M9 12h11M9 18h11" />
+      <path d="M4.5 6h.01M4.5 12h.01M4.5 18h.01" />
+    </>
+  ),
+  steps: (
+    <>
+      <path d="M4 12h12" />
+      <path d="M12 6l6 6-6 6" />
+      <path d="M20 5v14" />
+    </>
+  ),
+  arrowRight: <path d="M5 12h14M13 6l6 6-6 6" />,
+  info: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 11v5M12 8h.01" />
+    </>
+  ),
+};
+
+const Icon = ({ name }) => (
+  <svg
+    className="qz-icon"
+    viewBox="0 0 24 24"
+    width="1em"
+    height="1em"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+    focusable="false"
+  >
+    {ICON_PATHS[name]}
+  </svg>
+);
 
 const JSON_HEADERS = { "Content-Type": "application/json" };
 
@@ -150,24 +230,6 @@ const QuizPage = () => {
     const minsStr = mins.toString().padStart(2, "0");
     const secsStr = secs.toString().padStart(2, "0");
     return `${minsStr}:${secsStr}`;
-  };
-
-  // Get score message styling
-  const getScoreStyle = (level) => {
-    switch (level) {
-      case "excellent":
-        return "score-excellent";
-      case "good":
-        return "score-good";
-      case "average":
-        return "score-average";
-      case "below_average":
-        return "score-below-average";
-      case "poor":
-        return "score-poor";
-      default:
-        return "";
-    }
   };
 
   // Handle registration input change
@@ -833,7 +895,7 @@ const QuizPage = () => {
         <MessageModal
           key="tab-warning"
           variant="warning"
-          title="Warning: Tab Switching Detected!"
+          title="Warning: you left the exam page"
           primaryLabel="I Understand"
           onClose={() => setShowTabWarning(false)}
         >
@@ -841,11 +903,11 @@ const QuizPage = () => {
             This is your <strong>first warning</strong>.
           </p>
           <p>
-            If you switch tabs again, your quiz will be{" "}
-            <strong>automatically submitted</strong>.
+            If you leave this page again, your exam will be{" "}
+            <strong>submitted automatically</strong>.
           </p>
           <p className="tab-warning-note">
-            Please stay on this page until you complete the quiz.
+            Please stay on this page until you finish the exam.
           </p>
         </MessageModal>
       );
@@ -868,7 +930,7 @@ const QuizPage = () => {
             <>
               <p>{error}</p>
               <p>
-                Press <strong>Submit Quiz</strong> to try again.
+                Press <strong>Submit exam</strong> to try again.
               </p>
             </>
           )}
@@ -900,8 +962,8 @@ const QuizPage = () => {
         <MessageModal
           key="confirm-submit"
           variant="warning"
-          title="Submit quiz?"
-          primaryLabel="Submit Quiz"
+          title="Submit exam?"
+          primaryLabel="Submit exam"
           onPrimary={confirmSubmitHandler}
           primaryDisabled={loading}
           secondaryLabel="Cancel"
@@ -925,12 +987,12 @@ const QuizPage = () => {
               The option you selected on this question is not saved yet — press{" "}
               <strong>Cancel</strong>, then{" "}
               <strong>
-                {questionNumber === totalQuestions ? "Finish Quiz" : "Next"}
+                {questionNumber === totalQuestions ? "Finish exam" : "Save & next"}
               </strong>{" "}
               to save it.
             </p>
           )}
-          <p>Are you sure you want to submit the quiz?</p>
+          <p>Are you sure you want to submit the exam?</p>
         </MessageModal>
       );
     }
@@ -955,19 +1017,97 @@ const QuizPage = () => {
 
   // Small inline status line ("Connection is slow — retrying…")
   const retryStatus = notice && (
-    <div className="quiz-notice quiz-retry-notice" role="status">
-      {notice}
+    <div className="qz-notice qz-notice-info" role="status">
+      <Icon name="info" />
+      <span>{notice}</span>
+    </div>
+  );
+
+  const eyebrow = `${EXAM_BRAND} · Online exam`;
+
+  // Full-width page header used by every screen except the exam itself
+  const renderBand = ({ title, subtitle, children }) => (
+    <div className="qz-band">
+      <div className="qz-wrap">
+        <p className="qz-eyebrow">{eyebrow}</p>
+        <h1 className="qz-title">{title}</h1>
+        {subtitle && <p className="qz-subtitle">{subtitle}</p>}
+        {children}
+      </div>
+    </div>
+  );
+
+  const examFacts = (
+    <ul className="qz-facts" aria-label="About this exam">
+      <li>
+        <Icon name="clock" />
+        <span>
+          <strong>{DURATION_MINUTES} minutes</strong>
+        </span>
+      </li>
+      <li>
+        <Icon name="list" />
+        <span>
+          <strong>{totalQuestions || QUESTION_COUNT} questions</strong>
+        </span>
+      </li>
+      <li>
+        <Icon name="steps" />
+        <span>One question at a time</span>
+      </li>
+    </ul>
+  );
+
+  const examRules = (
+    <section className="qz-rules" aria-labelledby="qz-rules-title">
+      <h2 id="qz-rules-title" className="qz-section-title">
+        Before you begin
+      </h2>
+      <ol className="qz-rule-list">
+        {EXAM_RULES.map((rule) => (
+          <li key={rule}>{rule}</li>
+        ))}
+      </ol>
+    </section>
+  );
+
+  const renderField = ({ id, label, type = "text", hint, wide, ...inputProps }) => (
+    <div className={`qz-field${wide ? " qz-field-wide" : ""}`}>
+      <label className="qz-label" htmlFor={id}>
+        {label}
+        <span className="qz-required" aria-hidden="true">
+          *
+        </span>
+      </label>
+      <input
+        className="qz-input"
+        type={type}
+        id={id}
+        name={id}
+        value={registrationData[id]}
+        onChange={handleRegistrationChange}
+        aria-describedby={hint ? `${id}-hint` : undefined}
+        required
+        {...inputProps}
+      />
+      {hint && (
+        <small id={`${id}-hint`} className="qz-hint">
+          {hint}
+        </small>
+      )}
     </div>
   );
 
   // Render resume loading state (refresh with a stored registration)
   if (isResuming) {
     return (
-      <div className="quiz-container">
-        <div className="quiz-start-screen quiz-resume-screen" aria-busy="true">
-          <div className="quiz-spinner" aria-hidden="true" />
-          <h1>Resuming your quiz...</h1>
-          <p className="registration-subtitle">Please wait a moment</p>
+      <div className="qz-page" aria-busy="true">
+        {renderBand({
+          title: "Resuming your exam",
+          subtitle: "Please wait a moment while your progress is restored.",
+        })}
+        <div className="qz-wrap qz-center">
+          <div className="qz-spinner" aria-hidden="true" />
           {retryStatus}
         </div>
         {modal}
@@ -978,172 +1118,124 @@ const QuizPage = () => {
   // Render registration form
   if (!isRegistered) {
     return (
-      <div className="quiz-container">
-        <div className="quiz-registration-screen">
-          <h1>Quiz Registration</h1>
-          <p className="registration-subtitle">
-            Fill in your details to start the quiz
-          </p>
+      <div className="qz-page">
+        {renderBand({
+          title: "Candidate registration",
+          subtitle:
+            "Enter your details to begin. The exam starts as soon as you register.",
+          children: examFacts,
+        })}
 
-          {retryStatus}
+        <div className="qz-wrap qz-layout">
+          <section className="qz-main" aria-labelledby="qz-form-title">
+            <h2 id="qz-form-title" className="qz-section-title">
+              Your details
+            </h2>
+            {retryStatus}
 
-          <form onSubmit={registerHandler} className="registration-form">
-            <div className="form-row">
-              <div className="form-group">
-                <label htmlFor="name">Full Name *</label>
-                <input
-                  type="text"
-                  id="name"
-                  name="name"
-                  autoComplete="name"
-                  value={registrationData.name}
-                  onChange={handleRegistrationChange}
-                  placeholder="Enter your full name"
-                  required
-                />
+            <form onSubmit={registerHandler} className="qz-form">
+              <div className="qz-grid">
+                {renderField({
+                  id: "name",
+                  label: "Full name",
+                  autoComplete: "name",
+                  placeholder: "As it should appear on records",
+                })}
+                {renderField({
+                  id: "email",
+                  label: "Email address",
+                  type: "email",
+                  autoComplete: "email",
+                  placeholder: "name@example.com",
+                })}
+                {renderField({
+                  id: "phone",
+                  label: "Mobile number",
+                  type: "tel",
+                  autoComplete: "tel-national",
+                  inputMode: "numeric",
+                  pattern: "[0-9]{10}",
+                  title: "Please enter a valid 10-digit mobile number",
+                  placeholder: "10-digit mobile number",
+                  hint: "Returning? Use the same number to keep your attempt history.",
+                })}
+                {renderField({
+                  id: "class",
+                  label: "Class / year",
+                  placeholder: "e.g. TY BSc, SY BCom",
+                })}
+                {renderField({
+                  id: "college",
+                  label: "College name",
+                  placeholder: "Your college or institute",
+                })}
+                {renderField({
+                  id: "location",
+                  label: "City",
+                  autoComplete: "address-level2",
+                  placeholder: "e.g. Pune",
+                })}
               </div>
 
-              <div className="form-group">
-                <label htmlFor="email">Email Address *</label>
-                <input
-                  type="email"
-                  id="email"
-                  name="email"
-                  autoComplete="email"
-                  value={registrationData.email}
-                  onChange={handleRegistrationChange}
-                  placeholder="Enter your email"
-                  required
-                />
+              <div className="qz-form-actions">
+                <button
+                  type="submit"
+                  className="qz-btn qz-btn-primary"
+                  disabled={registrationLoading}
+                >
+                  {registrationLoading ? (
+                    "Registering…"
+                  ) : (
+                    <>
+                      Register &amp; start exam
+                      <Icon name="arrowRight" />
+                    </>
+                  )}
+                </button>
+                <p className="qz-fineprint">
+                  By starting, you agree to the exam rules on this page.
+                </p>
               </div>
-            </div>
+            </form>
+          </section>
 
-            <div className="form-row">
-              <div className="form-group">
-                <label htmlFor="phone">Phone Number *</label>
-                <input
-                  type="tel"
-                  id="phone"
-                  name="phone"
-                  autoComplete="tel-national"
-                  inputMode="numeric"
-                  value={registrationData.phone}
-                  onChange={handleRegistrationChange}
-                  placeholder="Enter your phone number"
-                  pattern="[0-9]{10}"
-                  title="Please enter a valid 10-digit phone number"
-                  aria-describedby="phone-hint"
-                  required
-                />
-                <small id="phone-hint" className="form-field-hint">
-                  Returning? Use the same mobile number as before to keep your
-                  attempt history.
-                </small>
-              </div>
-
-              <div className="form-group">
-                <label htmlFor="class">Class/Year *</label>
-                <input
-                  type="text"
-                  id="class"
-                  name="class"
-                  value={registrationData.class}
-                  onChange={handleRegistrationChange}
-                  placeholder="e.g., TY BSc, SY BCom, etc."
-                  required
-                />
-              </div>
-            </div>
-
-            <div className="form-group">
-              <label htmlFor="college">College Name *</label>
-              <input
-                type="text"
-                id="college"
-                name="college"
-                value={registrationData.college}
-                onChange={handleRegistrationChange}
-                placeholder="Enter your college name"
-                required
-              />
-            </div>
-
-            <div className="form-group">
-              <label htmlFor="location">Location/City *</label>
-              <input
-                type="text"
-                id="location"
-                name="location"
-                autoComplete="address-level2"
-                value={registrationData.location}
-                onChange={handleRegistrationChange}
-                placeholder="Enter your city/location"
-                required
-              />
-            </div>
-
-            <div className="registration-info">
-              <p>
-                ⏱️ <strong>Quiz Duration:</strong> 10 minutes
-              </p>
-              <p>
-                📝 <strong>Total Questions:</strong> 10
-              </p>
-              <p>
-                ✅ <strong>Format:</strong> One question at a time
-              </p>
-            </div>
-
-            <button
-              type="submit"
-              className="start-btn"
-              disabled={registrationLoading}
-            >
-              {registrationLoading
-                ? "Registering..."
-                : "Register & Start Quiz →"}
-            </button>
-          </form>
+          <aside className="qz-side">{examRules}</aside>
         </div>
         {modal}
       </div>
     );
   }
 
-  // Render start screen
+  // Render start screen (only shown when the automatic start failed)
   if (!quizStarted) {
     return (
-      <div className="quiz-container">
-        <div className="quiz-start-screen">
-          <h1>Quiz Instructions</h1>
-          <div className="instructions">
-            <p>
-              ⏱️ <strong>Duration:</strong> 10 minutes
-            </p>
-            <p>
-              📝 <strong>Questions:</strong> {totalQuestions || 10} questions
-            </p>
-            <p>
-              ✅ <strong>Format:</strong> One question at a time
-            </p>
-            <p>
-              🚫 <strong>Rules:</strong>
-            </p>
-            <ul>
-              <li>You cannot go back to previous questions</li>
-              <li>Text selection and copying is disabled</li>
-              <li>Quiz will auto-submit after 10 minutes</li>
-            </ul>
-          </div>
+      <div className="qz-page">
+        {renderBand({
+          title: "Ready to start",
+          subtitle:
+            "Your registration is saved. Start the exam when you are ready.",
+          children: examFacts,
+        })}
+        <div className="qz-wrap qz-narrow">
+          {examRules}
           {retryStatus}
-          <button
-            type="button"
-            className="start-btn"
-            onClick={startQuizHandler}
-            disabled={loading}
-          >
-            {loading ? "Starting..." : "Start Quiz"}
-          </button>
+          <div className="qz-form-actions">
+            <button
+              type="button"
+              className="qz-btn qz-btn-primary"
+              onClick={startQuizHandler}
+              disabled={loading}
+            >
+              {loading ? (
+                "Starting…"
+              ) : (
+                <>
+                  Start exam
+                  <Icon name="arrowRight" />
+                </>
+              )}
+            </button>
+          </div>
         </div>
         {modal}
       </div>
@@ -1153,62 +1245,80 @@ const QuizPage = () => {
   // Render result screen
   if (quizSubmitted && result) {
     const resultAttempt = Number(result.attemptNumber) || attemptNumber;
+    const level = LEVEL_LABELS[result.scoreLevel] ? result.scoreLevel : "poor";
+    const submittedText = result.submittedAt
+      ? `Submitted ${new Date(result.submittedAt).toLocaleString()}`
+      : "Submitted";
     return (
-      <div className="quiz-container">
-        <div className="quiz-result-screen">
-          <h1>Quiz Submitted!</h1>
-          {resultAttempt > 1 && (
-            <div className="result-attempt-label">Attempt {resultAttempt}</div>
-          )}
+      <div className="qz-page">
+        {renderBand({
+          title: "Exam submitted",
+          subtitle:
+            resultAttempt > 1
+              ? `Attempt ${resultAttempt} · ${submittedText}`
+              : submittedText,
+        })}
 
-          <div className={`score-card ${getScoreStyle(result.scoreLevel)}`}>
-            <div className="score-circle">
-              <span className="score">{result.score}</span>
-              <span className="total">/ {result.totalQuestions}</span>
-            </div>
-            <div className="score-percentage">{result.percentage}%</div>
-          </div>
-
-          <div className="score-message-box">
-            <p className="result-message">{result.scoreMessage}</p>
-          </div>
-
-          <div className="stats-grid">
-            <div className="stat-item correct">
-              <span className="stat-value">{result.correctCount}</span>
-              <span className="stat-label">Correct</span>
-            </div>
-            <div className="stat-item wrong">
-              <span className="stat-value">{result.wrongCount}</span>
-              <span className="stat-label">Wrong</span>
-            </div>
-            <div className="stat-item unanswered">
-              <span className="stat-value">{result.unansweredCount}</span>
-              <span className="stat-label">Unanswered</span>
-            </div>
-            <div className="stat-item attempted">
-              <span className="stat-value">{result.attemptedCount}</span>
-              <span className="stat-label">Attempted</span>
-            </div>
-          </div>
-
+        <div className="qz-wrap qz-result-wrap">
           {result.isTimeExpired && (
-            <div className="time-expired-notice">
-              ⏰ Time's up! Quiz was auto-submitted.
+            <div className="qz-notice qz-notice-warn" role="status">
+              <Icon name="clock" />
+              <span>Time ran out, so the exam was submitted automatically.</span>
             </div>
           )}
 
-          <div className="submitted-at">
-            Submitted at: {new Date(result.submittedAt).toLocaleString()}
-          </div>
-
-          <button
-            type="button"
-            className="new-attempt-btn"
-            onClick={startNewAttemptHandler}
+          <section
+            className={`qz-result qz-level-${level}`}
+            aria-labelledby="qz-score-title"
           >
-            Start a new attempt
-          </button>
+            <div className="qz-score">
+              <h2 id="qz-score-title" className="qz-section-title">
+                Your score
+              </h2>
+              <p className="qz-score-value">
+                <span className="qz-score-num">{result.score}</span>
+                <span className="qz-score-total">/ {result.totalQuestions}</span>
+              </p>
+              <p className="qz-score-meta">
+                <span className="qz-score-pct">{result.percentage}%</span>
+                <span className="qz-level">{LEVEL_LABELS[level]}</span>
+              </p>
+              {result.scoreMessage && (
+                <p className="qz-score-message">
+                  {cleanMessage(result.scoreMessage)}
+                </p>
+              )}
+            </div>
+
+            <dl className="qz-stats">
+              <div className="qz-stat qz-stat-correct">
+                <dt>Correct</dt>
+                <dd>{result.correctCount}</dd>
+              </div>
+              <div className="qz-stat qz-stat-wrong">
+                <dt>Wrong</dt>
+                <dd>{result.wrongCount}</dd>
+              </div>
+              <div className="qz-stat qz-stat-unanswered">
+                <dt>Unanswered</dt>
+                <dd>{result.unansweredCount}</dd>
+              </div>
+              <div className="qz-stat qz-stat-attempted">
+                <dt>Attempted</dt>
+                <dd>{result.attemptedCount}</dd>
+              </div>
+            </dl>
+          </section>
+
+          <div className="qz-result-actions">
+            <button
+              type="button"
+              className="qz-btn qz-btn-secondary"
+              onClick={startNewAttemptHandler}
+            >
+              Start a new attempt
+            </button>
+          </div>
         </div>
         {modal}
       </div>
@@ -1217,135 +1327,169 @@ const QuizPage = () => {
 
   // Render quiz question
   const optionGroupName = `quiz-option-${currentQuestion?._id || questionNumber}`;
+  const answeredCount = Math.max(0, (Number(questionNumber) || 1) - 1);
+  const progressPercent =
+    totalQuestions > 0 ? Math.round((answeredCount / totalQuestions) * 100) : 0;
+  const isLastQuestion = questionNumber === totalQuestions;
   return (
-    <div className="quiz-container quiz-exam-screen">
+    <div className="qz-page qz-exam">
       {/* Dynamic Watermark Overlay - Generic security watermark */}
       {quizStarted && !quizSubmitted && (
-        <div className="quiz-watermark-overlay">
+        <div className="qz-watermark" aria-hidden="true">
           {Array.from({ length: 20 }).map((_, i) => (
-            <div key={i} className="watermark-text">
-              SECURE QUIZ - {new Date().toLocaleDateString()}
+            <div key={i} className="qz-watermark-text">
+              SECURE EXAM - {new Date().toLocaleDateString()}
             </div>
           ))}
         </div>
       )}
 
-      <div className="quiz-header">
-        <div className="quiz-info">
-          <span
-            className={`question-counter${
-              attemptNumber > 1 ? " question-counter-with-attempt" : ""
-            }`}
-          >
-            {attemptNumber > 1 && (
-              <span className="attempt-label">
-                Attempt {attemptNumber}
-                <span className="attempt-sep"> · </span>
-              </span>
-            )}
-            <span className="question-label">
-              Question {questionNumber} of {totalQuestions}
-            </span>
+      <div className="qz-topbar">
+        <div className="qz-topbar-title">
+          <span className="qz-brand">{EXAM_BRAND}</span>
+          <span className="qz-topbar-sub">
+            Online exam
+            {attemptNumber > 1 ? ` · Attempt ${attemptNumber}` : ""}
           </span>
         </div>
         <div
-          className={`timer ${timeUp || timeRemaining < 60 ? "timer-warning" : ""}`}
+          className={`qz-timer${timeUp || timeRemaining < 60 ? " is-warning" : ""}`}
           role="timer"
           aria-label="Time remaining"
         >
-          <span className="timer-icon" aria-hidden="true">
-            ⏱️
-          </span>
-          <span className="timer-value">
+          <Icon name="clock" />
+          <span className="qz-timer-value">
             {formatTime(timeUp ? 0 : timeRemaining)}
           </span>
         </div>
         <button
           type="button"
-          className="submit-quiz-btn"
+          className="qz-btn qz-btn-danger qz-btn-sm"
           onClick={submitQuizHandler}
           disabled={loading}
         >
-          Submit Quiz
+          Submit exam
         </button>
       </div>
 
-      <div className="quiz-body" ref={quizBodyRef}>
-        <div className="quiz-body-inner">
-          {timeUp && timeUpModalDismissed && (
-            <div className="quiz-notice quiz-timeup-notice" role="status">
-              Time's up — submitting…
-            </div>
-          )}
-          {retryStatus}
-
-          <div className="question-card">
-            <h2 className="question-text" id="quiz-question-text">
-              {currentQuestion?.statement}
-            </h2>
-
+      <div className="qz-progress">
+        <div className="qz-progress-inner">
+          <div className="qz-progress-text">
+            <strong>
+              Question {questionNumber} of {totalQuestions}
+            </strong>
+            <span>{answeredCount} answered</span>
+          </div>
+          <div
+            className="qz-progress-track"
+            role="progressbar"
+            aria-label="Questions answered"
+            aria-valuemin={0}
+            aria-valuemax={totalQuestions || 0}
+            aria-valuenow={answeredCount}
+          >
             <div
-              className="options-list"
-              role="radiogroup"
-              aria-labelledby="quiz-question-text"
-            >
-              {currentQuestion?.options.map((option, index) => {
-                // Get the option value for comparison (handle both string and object options)
-                const optionValue =
-                  typeof option === "object"
-                    ? option.option || option.text || option._id
-                    : option;
-                const isSelected =
-                  selectedAnswer === optionValue ||
-                  (typeof selectedAnswer === "object" &&
-                    selectedAnswer !== null &&
-                    (selectedAnswer.option ||
-                      selectedAnswer.text ||
-                      selectedAnswer._id) === optionValue);
-
-                return (
-                  <label
-                    key={index}
-                    className={`option-item ${isSelected ? "selected" : ""}${
-                      timeUp ? " option-disabled" : ""
-                    }`}
-                  >
-                    <input
-                      type="radio"
-                      className="option-input"
-                      name={optionGroupName}
-                      value={index}
-                      checked={!!isSelected}
-                      onChange={() => handleOptionSelect(optionValue)}
-                      disabled={timeUp}
-                    />
-                    <span className="option-marker" aria-hidden="true" />
-                    <span className="option-text">
-                      {typeof option === "object"
-                        ? option.text || option.option
-                        : option}
-                    </span>
-                  </label>
-                );
-              })}
-            </div>
+              className="qz-progress-fill"
+              style={{ width: `${progressPercent}%` }}
+            />
           </div>
         </div>
       </div>
 
-      <div className="quiz-footer">
-        <button
-          type="button"
-          className="next-btn"
-          onClick={submitAnswerHandler}
-          disabled={!selectedAnswer || loading || timeUp}
-        >
-          {loading
-            ? "Submitting..."
-            : questionNumber === totalQuestions
-              ? "Finish Quiz"
-              : "Next Question →"}
-        </button>
+      <div className="qz-exam-body" ref={quizBodyRef}>
+        <div className="qz-exam-inner">
+          {timeUp && timeUpModalDismissed && (
+            <div className="qz-notice qz-notice-warn" role="status">
+              <Icon name="clock" />
+              <span>Time's up — submitting…</span>
+            </div>
+          )}
+          {retryStatus}
+
+          <p className="qz-q-label">Question {questionNumber}</p>
+          <h2 className="qz-q-text" id="quiz-question-text">
+            {currentQuestion?.statement}
+          </h2>
+
+          <div
+            className="qz-options"
+            role="radiogroup"
+            aria-labelledby="quiz-question-text"
+          >
+            {currentQuestion?.options.map((option, index) => {
+              // Get the option value for comparison (handle both string and object options)
+              const optionValue =
+                typeof option === "object"
+                  ? option.option || option.text || option._id
+                  : option;
+              const isSelected =
+                selectedAnswer === optionValue ||
+                (typeof selectedAnswer === "object" &&
+                  selectedAnswer !== null &&
+                  (selectedAnswer.option ||
+                    selectedAnswer.text ||
+                    selectedAnswer._id) === optionValue);
+
+              return (
+                <label
+                  key={index}
+                  className={`qz-option${isSelected ? " is-selected" : ""}${
+                    timeUp ? " is-disabled" : ""
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    className="qz-option-input"
+                    name={optionGroupName}
+                    value={index}
+                    checked={!!isSelected}
+                    onChange={() => handleOptionSelect(optionValue)}
+                    disabled={timeUp}
+                  />
+                  <span className="qz-option-key" aria-hidden="true">
+                    {String.fromCharCode(65 + index)}
+                  </span>
+                  <span className="qz-option-text">
+                    {typeof option === "object"
+                      ? option.text || option.option
+                      : option}
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      <div className="qz-exam-footer">
+        <div className="qz-exam-footer-inner">
+          <p className="qz-exam-hint">
+            <Icon name="info" />
+            <span>
+              {selectedAnswer
+                ? "Your answer is saved when you continue."
+                : "Select an option to continue."}{" "}
+              You can't return to earlier questions.
+            </span>
+          </p>
+          <button
+            type="button"
+            className="qz-btn qz-btn-primary"
+            onClick={submitAnswerHandler}
+            disabled={!selectedAnswer || loading || timeUp}
+          >
+            {loading ? (
+              "Saving…"
+            ) : isLastQuestion ? (
+              "Finish exam"
+            ) : (
+              <>
+                Save &amp; next
+                <Icon name="arrowRight" />
+              </>
+            )}
+          </button>
+        </div>
       </div>
       {modal}
     </div>
